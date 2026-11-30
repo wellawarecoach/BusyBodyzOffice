@@ -3738,7 +3738,7 @@ Date: ${result.date.toLocaleString()}`;
                             );
 
                         const category =
-                            assessment.category ||
+                            String(assessment.category || "").trim() ||
                             "Uncategorized";
                         // Batch 19B.3.2A — Assessment history category identifier.
 
@@ -7137,179 +7137,64 @@ Date: ${result.date.toLocaleString()}`;
                         );
                     }
                 );
-                // Batch 19B.3.2B — Dynamically populate assessment categories.
-
-                // Batch 19B.3.3B — Dynamic template category inheritance.
+                // Batch 19B.6.2 — Client-specific history preferences and category refresh.
+                const historyFilterKey = client.id == null || String(client.id).trim() === ""
+                    ? null : "busybodyzAssessmentHistoryFilters:" + String(client.id);
+                let savedHistoryFilters = { type: "all", category: "all" };
+                try {
+                    const saved = historyFilterKey && JSON.parse(localStorage.getItem(historyFilterKey));
+                    if (saved && typeof saved === "object") {
+                        if (["all", "initial", "reassessment"].includes(saved.type)) savedHistoryFilters.type = saved.type;
+                        if (typeof saved.category === "string" && saved.category.startsWith("category:")) savedHistoryFilters.category = saved.category;
+                    }
+                } catch (error) {
+                    console.warn("Unable to read assessment filter preferences:", error);
+                }
+                const saveHistoryFilters = () => {
+                    if (!historyFilterKey) return;
+                    try {
+                        localStorage.setItem(historyFilterKey, JSON.stringify(savedHistoryFilters));
+                    } catch (error) {
+                        console.warn("Unable to save assessment filter preferences:", error);
+                    }
+                };
+                const getHistoryCards = () => Array.from(assessmentsList.children)
+                    .filter(element => element.hasAttribute("data-history-date"));
+                const populateHistoryCategories = () => {
+                    const categories = [...new Set(getHistoryCards().map(card => card.dataset.historyCategory || "Uncategorized"))]
+                        .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+                    historyCategorySelect.replaceChildren();
+                    for (const [value, label] of [["all", "All Categories"], ...categories.map(category => ["category:" + category, category])]) {
+                        const option = document.createElement("option");
+                        option.value = value;
+                        option.textContent = label;
+                        historyCategorySelect.appendChild(option);
+                    }
+                    historyCategorySelect.value = Array.from(historyCategorySelect.options).some(option => option.value === savedHistoryFilters.category)
+                        ? savedHistoryFilters.category : "all";
+                };
+                historyTypeSelect.value = savedHistoryFilters.type;
+                populateHistoryCategories();
 
                 const refreshHistoryCategories = async () => {
                     try {
-                        const result =
-                            await window.busyBodyz
-                                .getAssessmentTemplates();
-
-                        if (!result.success) {
-                            return;
-                        }
-
-                        if (!assessmentsList.isConnected) {
-                            return;
-                        }
-
-                        const templates =
-                            Array.isArray(result.templates)
-                                ? result.templates
-                                : [];
-
-                        const templateMap = new Map(
-                            templates.map((template) => [
-                                String(template.id),
-                                template
-                            ])
-                        );
-
-                        const historyCards =
-                            Array.from(assessmentsList.children)
-                                .filter((element) =>
-                                    element.hasAttribute(
-                                        "data-history-template-id"
-                                    )
-                                );
-
-                        historyCards.forEach((historyCard) => {
-
-                            const templateId =
-                                historyCard.dataset.historyTemplateId;
-
-                            const currentTemplate =
-                                templateMap.get(templateId);
-
-                            if (!currentTemplate) {
-                                return;
-                            }
-
-                            const currentCategory =
-                                String(
-                                    currentTemplate.category || ""
-                                ).trim() || "Uncategorized";
-
-                            historyCard.dataset.historyCategory =
-                                currentCategory;
-
-                            const historyMeta =
-                                historyCard.querySelector(
-                                    '[data-history-meta="true"]'
-                                );
-
-                            if (historyMeta) {
-
-                                const typeLabel =
-                                    historyCard.dataset.historyTypeLabel;
-
-                                const version =
-                                    historyCard.dataset.historyVersion;
-
-                                historyMeta.textContent =
-                                    `${typeLabel} • ${currentCategory} • Version ${version}`;
-                            }
+                        const result = await window.busyBodyz.getAssessmentTemplates();
+                        if (!result?.success || !Array.isArray(result.templates) || !assessmentsList.contains(historyCategorySelect) || !historyCategorySelect.isConnected) return;
+                        const templateMap = new Map(result.templates.filter(template => template.id != null).map(template => [String(template.id), template]));
+                        getHistoryCards().forEach(card => {
+                            const template = templateMap.get(card.dataset.historyTemplateId);
+                            const currentCategory = String(template?.category || "").trim();
+                            // Preserve saved snapshot when the template is missing or has no category.
+                            if (currentCategory) card.dataset.historyCategory = currentCategory;
+                            const meta = card.querySelector('[data-history-meta="true"]');
+                            if (meta) meta.textContent = `${card.dataset.historyTypeLabel} • ${card.dataset.historyCategory} • Version ${card.dataset.historyVersion}`;
                         });
-
-                        // Batch 19B.3.3C — Refresh category dropdown.
-
-                        const previousCategory =
-                            historyCategorySelect.value;
-
-                        const updatedCategories = Array.from(
-                            new Set(
-                                historyCards.map((historyCard) =>
-                                    historyCard.dataset.historyCategory ||
-                                    "Uncategorized"
-                                )
-                            )
-                        ).sort((categoryA, categoryB) =>
-                            categoryA.localeCompare(
-                                categoryB,
-                                undefined,
-                                { sensitivity: "base" }
-                            )
-                        );
-
-                        historyCategorySelect.innerHTML = "";
-
-                        const allCategoriesOption =
-                            document.createElement("option");
-
-                        allCategoriesOption.value = "all";
-                        allCategoriesOption.textContent = "All Categories";
-
-                        historyCategorySelect.appendChild(
-                            allCategoriesOption
-                        );
-
-                        updatedCategories.forEach((category) => {
-
-                            const option =
-                                document.createElement("option");
-
-                            option.value = "category:" + category;
-                            option.textContent = category;
-
-                            historyCategorySelect.appendChild(option);
-                        });
-
-                        // Preserve the selected category if still available.
-
-                        const categoryStillAvailable =
-                            Array.from(historyCategorySelect.options)
-                                .some((option) =>
-                                    option.value === previousCategory
-                                );
-
-                        historyCategorySelect.value =
-                            categoryStillAvailable
-                                ? previousCategory
-                                : "all";
-
-                        // Reapply the active search and filters.
-
+                        populateHistoryCategories();
                         applyHistoryFilters();
-
                     } catch (error) {
-                        console.error(
-                            "Unable to refresh assessment history categories:",
-                            error
-                        );
+                        console.error("Unable to refresh assessment history categories:", error);
                     }
                 };
-
-                const historyCategories = Array.from(
-                    new Set(
-                        Array.from(assessmentsList.children)
-                            .filter((element) =>
-                                element.hasAttribute("data-history-category")
-                            )
-                            .map((historyCard) =>
-                                historyCard.dataset.historyCategory
-                            )
-                    )
-                ).sort((categoryA, categoryB) =>
-                    categoryA.localeCompare(
-                        categoryB,
-                        undefined,
-                        { sensitivity: "base" }
-                    )
-                );
-
-                historyCategories.forEach((category) => {
-
-                    const option =
-                        document.createElement("option");
-
-                    option.value = "category:" + category;
-
-                    option.textContent = category;
-
-                    historyCategorySelect.appendChild(option);
-                });
                 // Batch 19B.1.3A — No matching assessments message.
 
                 const historyNoMatchesMessage =
@@ -7523,34 +7408,25 @@ Date: ${result.date.toLocaleString()}`;
                     applyHistoryFilters
                 );
 
-                historyTypeSelect.addEventListener(
-                    "change",
-                    applyHistoryFilters
-                );
-
-                historyCategorySelect.addEventListener(
-                    "change",
-                    applyHistoryFilters
-                );
-
-                // Batch 19B.5.1 — Clear all active history filters.
-
-                clearHistoryFiltersButton.addEventListener(
-                    "click",
-                    () => {
-
-                        historySearchInput.value = "";
-
-                        historyTypeSelect.value = "all";
-
-                        historyCategorySelect.value = "all";
-
-                        applyHistoryFilters();
-                    }
-                );
-
-                // Batch 19B.3.3B — Refresh current template categories.
-
+                historyTypeSelect.addEventListener("change", () => {
+                    savedHistoryFilters.type = historyTypeSelect.value;
+                    saveHistoryFilters();
+                    applyHistoryFilters();
+                });
+                historyCategorySelect.addEventListener("change", () => {
+                    savedHistoryFilters.category = historyCategorySelect.value;
+                    saveHistoryFilters();
+                    applyHistoryFilters();
+                });
+                clearHistoryFiltersButton.addEventListener("click", () => {
+                    historySearchInput.value = "";
+                    historyTypeSelect.value = "all";
+                    historyCategorySelect.value = "all";
+                    savedHistoryFilters = { type: "all", category: "all" };
+                    saveHistoryFilters();
+                    applyHistoryFilters();
+                });
+                applyHistoryFilters();
                 refreshHistoryCategories();
                 // Batch 19A.4.3 — Sort existing assessment cards.
                 // Batch 19B.6.1A — Assessment history sorting preference key.
