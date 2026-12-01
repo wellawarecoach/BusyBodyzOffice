@@ -1,7 +1,7 @@
 import { dashboardPage } from "./pages/dashboard.js";
 import { clientsPage } from "./pages/clients.js";
 import { servicesPage, initializeServices, openClientServices } from "./pages/services.js";
-import { invoicesPage } from "./pages/invoices.js";
+import { invoicesPage, initializeInvoiceLedger } from "./pages/invoices.js";
 import { marketingPage } from "./pages/marketing.js";
 import { reportsPage } from "./pages/reports.js";
 import { settingsPage } from "./pages/settings.js";
@@ -55,6 +55,7 @@ function loadPage(pageName) {
     if (pageName === "services") initializeServices();
     if (pageName === "invoices") {
         initializeInvoicePage();
+        initializeInvoiceLedger();
     }
     if (pageName === "clients") {
         initializeClientsPage();

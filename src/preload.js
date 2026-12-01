@@ -4,6 +4,11 @@ const {
 } = require("electron");
 
 contextBridge.exposeInMainWorld("busyBodyz", {
+    restoreInvoiceFocus: () => ipcRenderer.invoke("bb21-restore-focus"),
+    listInvoices: () => ipcRenderer.invoke('bb21-list'),
+    saveInvoice: d => ipcRenderer.invoke('bb21-save',d),
+    recordInvoicePayment: d => ipcRenderer.invoke('bb21-payment',d),
+    exportInvoice: id => ipcRenderer.invoke('bb21-pdf',id),
     appName: "BusyBodyzOffice",
     version: "0.3",
     getServiceCatalogue: () => ipcRenderer.invoke("bb20-list"),

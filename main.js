@@ -2649,8 +2649,29 @@ serviceHandler("bb20-assign",data=>{
     return {assignments:client.serviceAssignments};
 });
 
+// Batch 21 — invoice ledger. Amounts are stored as integer cents.
+const invoiceFile=()=>path.join(app.getPath('userData'),'busybodyz-invoices.json');
+function invoiceRead(){const f=invoiceFile();if(!fs.existsSync(f))return [];const r=JSON.parse(fs.readFileSync(f,'utf8'));if(!Array.isArray(r))throw Error('Invalid invoice ledger');return r;}
+function invoiceWrite(rows){const f=invoiceFile();fs.writeFileSync(f+'.tmp',JSON.stringify(rows,null,2));fs.renameSync(f+'.tmp',f);}
+function invoiceDate(v){if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw Error('Invalid date');return v;}
+function cents(v){return Math.round(serviceMoney(v)*100);}
+serviceHandler('bb21-list',()=>({invoices:invoiceRead(),clients:serviceClients().map(c=>({id:c.id,name:[c.firstName,c.lastName].filter(Boolean).join(' '),assignments:c.serviceAssignments||[]}))}));
+serviceHandler('bb21-save',d=>{const rows=invoiceRead(),old=rows.find(r=>r.id===d.id);if(d.id&&!old)throw Error('Invoice not found');if(old&&old.status!=='Draft')throw Error('Only drafts can be edited');const client=serviceClients().find(c=>c.id===d.clientId);if(!client)throw Error('Choose a client');const number=String(d.number||'').trim();if(!/^[A-Za-z0-9-]{1,40}$/.test(number)||rows.some(r=>r.id!==d.id&&r.number.toLowerCase()===number.toLowerCase()))throw Error('Enter a unique invoice number');const date=invoiceDate(d.date),due=invoiceDate(d.due);if(due<date)throw Error('Due date precedes invoice date');if(!Array.isArray(d.items)||!d.items.length||d.items.length>200)throw Error('Add invoice items');const items=d.items.map(i=>{const description=String(i.description||'').trim().slice(0,500),qty=Number(i.qty),rate=cents(i.rate);if(!description||!Number.isFinite(qty)||qty<=0||qty>10000)throw Error('Invalid invoice item');const assignmentId=i.assignmentId||null;const assignment=assignmentId&&(client.serviceAssignments||[]).find(a=>a.id===assignmentId);if(assignmentId&&!assignment)throw Error('Assignment not found');return {description,qty,rate,amount:Math.round(qty*rate),assignmentId,serviceId:assignment?.serviceId||null};});const subtotal=items.reduce((s,i)=>s+i.amount,0),discount=cents(d.discount),taxRate=Number(d.taxRate);if(discount>subtotal||!Number.isFinite(taxRate)||taxRate<0||taxRate>100)throw Error('Invalid discount or tax');const tax=Math.round((subtotal-discount)*taxRate/100),total=subtotal-discount+tax;const row={id:old?.id||serviceUuid(),number,clientId:client.id,clientName:[client.firstName,client.lastName].filter(Boolean).join(' '),date,due,items,subtotal,discount,taxRate,tax,total,status:d.issue?'Issued':'Draft',payments:[],notes:String(d.notes||'').slice(0,2000)};invoiceWrite(old?rows.map(r=>r.id===old.id?row:r):[...rows,row]);return {invoice:row};});
+serviceHandler('bb21-payment',d=>{const rows=invoiceRead(),r=rows.find(r=>r.id===d.id);if(!r||r.status!=='Issued')throw Error('Issue invoice first');const amount=cents(d.amount),balance=r.total-r.payments.reduce((s,p)=>s+p.amount,0);if(amount<=0||amount>balance)throw Error('Payment must be positive and not exceed balance');r.payments.push({id:serviceUuid(),date:invoiceDate(d.date),amount,method:String(d.method||'').slice(0,100),reference:String(d.reference||'').slice(0,200)});invoiceWrite(rows);return {invoice:r};});
+const invoiceEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const invoiceMoney=n=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(n/100);
+ipcMain.handle('bb21-pdf',async(_e,id)=>{let win;try{const r=invoiceRead().find(x=>x.id===id);if(!r)throw Error('Invoice not found');const e=invoiceEsc,m=invoiceMoney,paid=r.payments.reduce((s,p)=>s+p.amount,0);const html=`<!doctype html><meta charset="utf-8"><style>body{font:14px Arial;padding:36px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ccc;text-align:left}h1{margin-bottom:0}</style><h1>BusyBodyz</h1><p>Energy & Performance Solutions</p><h2>${e(r.status==='Draft'?'DRAFT ': '')}Invoice ${e(r.number)}</h2><p>Bill to: ${e(r.clientName)}<br>Date: ${e(r.date)} · Due: ${e(r.due)}</p><table><tr><th>Description</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr>${r.items.map(i=>`<tr><td>${e(i.description)}</td><td>${i.qty}</td><td>${m(i.rate)}</td><td>${m(i.amount)}</td></tr>`).join('')}</table><p>Subtotal: ${m(r.subtotal)}<br>Discount: ${m(r.discount)}<br>Tax (${r.taxRate}%): ${m(r.tax)}<br>Total: ${m(r.total)}<br>Paid: ${m(paid)}<br>Balance: ${m(r.total-paid)}</p><p>${e(r.notes)}</p>`;const result=await dialog.showSaveDialog({defaultPath:path.join(readSettings().invoiceFolder||app.getPath('documents'),`Invoice-${r.number}.pdf`),filters:[{name:'PDF',extensions:['pdf']}]});if(result.canceled)return {success:true,canceled:true};win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));fs.writeFileSync(result.filePath,await win.webContents.printToPDF({pageSize:'Letter',printBackground:true}));return {success:true,filePath:result.filePath};}catch(e){return {success:false,error:e.message};}finally{if(win&&!win.isDestroyed())win.destroy();}});
+
 app.whenReady().then(createWindow);
 
 app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
+});
+
+// Batch 21F: restore keyboard focus only in the requesting active window.
+ipcMain.handle("bb21-restore-focus", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed() || !win.isFocused()) return false;
+    event.sender.focus();
+    return true;
 });
