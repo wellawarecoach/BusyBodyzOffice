@@ -2574,6 +2574,81 @@ ipcMain.handle(
         }
     }
 );
+
+// Batch 20 — service catalogue and agreed client pricing.
+const serviceUuid = require("crypto").randomUUID;
+const serviceCategories = ["Private studio", "Semi-private", "In-home", "Online", "Group", "Reset", "Other"];
+const serviceUnits = ["Monthly", "Session", "Hourly", "Package"];
+function serviceSeed() {
+    const rows = [];
+    for (const [category, prices] of [["Private studio", [520,1000,1430]], ["Semi-private", [260,500,715]], ["In-home", [520,1000,1430]]]) {
+        prices.forEach((price,i) => rows.push({name: `${category} — ${i+1}× weekly`, category, unit:"Monthly", price, sessions:null, notes:category === "Semi-private" ? "Per person" : category === "In-home" ? "Travel billed separately" : ""}));
+    }
+    for (const [name,price] of [["Essential",230],["Momentum",270],["High Support",350]]) rows.push({name:`Online ${name}`,category:"Online",unit:"Monthly",price,sessions:null,notes:""});
+    return rows.map((r,i)=>({...r,id:`seed-${i+1}`,active:true}));
+}
+function readServiceCatalogue() {
+    const file = path.join(app.getPath("userData"), "busybodyz-services.json");
+    if (!fs.existsSync(file)) return serviceSeed();
+    const rows = JSON.parse(fs.readFileSync(file,"utf8"));
+    if (!Array.isArray(rows)) throw new Error("Invalid service catalogue; existing file preserved.");
+    return rows;
+}
+function serviceMoney(value) {
+    if (value === "" || value == null || !Number.isFinite(Number(value)) || Number(value)<0 || Number(value)>1000000) throw new Error("Enter a valid non-negative price.");
+    return Math.round(Number(value)*100)/100;
+}
+function serviceHandler(channel, fn) {
+    ipcMain.handle(channel, (_event, data) => {
+        try { return {success:true,...fn(data)}; }
+        catch(error) { return {success:false,error:error.message}; }
+    });
+}
+serviceHandler("bb20-list",()=>({services:readServiceCatalogue()}));
+serviceHandler("bb20-save",data=>{
+    const rows=readServiceCatalogue();
+    const name=String(data.name||"").trim();
+    if (!name || name.length>160 || !serviceCategories.includes(data.category) || !serviceUnits.includes(data.unit)) throw new Error("Enter a name, category and billing unit.");
+    const index=rows.findIndex(r=>r.id===data.id);
+    if(data.id && index<0) throw new Error("Service not found.");
+    if(rows.some(r=>r.id!==data.id && r.name.toLowerCase()===name.toLowerCase())) throw new Error("Service name already exists.");
+    const sessions=data.sessions===""||data.sessions==null?null:Number(data.sessions);
+    if(sessions!==null && (!Number.isInteger(sessions)||sessions<1||sessions>10000)) throw new Error("Sessions must be a positive whole number.");
+    const row={id:data.id||serviceUuid(),name,category:data.category,unit:data.unit,price:serviceMoney(data.price),sessions,notes:String(data.notes||"").slice(0,2000),active:data.active!==false};
+    if(index<0) rows.push(row); else rows[index]=row;
+    const file=path.join(app.getPath("userData"),"busybodyz-services.json");
+    fs.writeFileSync(file+".tmp",JSON.stringify(rows,null,2),"utf8"); fs.renameSync(file+".tmp",file);
+    return {services:rows};
+});
+function serviceClients() {
+    const file=getClientsFilePath();
+    const rows=JSON.parse(fs.readFileSync(file,"utf8"));
+    if(!Array.isArray(rows)) throw new Error("Invalid client data; existing file preserved.");
+    return rows;
+}
+serviceHandler("bb20-client-list",id=>{
+    const client=serviceClients().find(c=>c.id===id);
+    if(!client) throw new Error("Client not found.");
+    return {assignments:client.serviceAssignments||[],services:readServiceCatalogue()};
+});
+serviceHandler("bb20-assign",data=>{
+    const clients=serviceClients(); const client=clients.find(c=>c.id===data.clientId);
+    if(!client) throw new Error("Client not found.");
+    const rows=client.serviceAssignments||[];
+    if(!Array.isArray(rows)) throw new Error("Invalid assignments.");
+    const old=rows.find(r=>r.id===data.id);
+    if(data.id&&!old) throw new Error("Assignment not found.");
+    if(!["Active","Ended"].includes(data.status)) throw new Error("Invalid status.");
+    const service=old||readServiceCatalogue().find(r=>r.id===data.serviceId&&r.active);
+    if(!service) throw new Error("Choose an active service.");
+    const date=String(data.startDate||"");
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date) throw new Error("Choose a valid start date.");
+    const row={id:old?.id||serviceUuid(),serviceId:old?.serviceId||service.id,name:service.name,category:service.category,unit:service.unit,sessions:service.sessions,price:serviceMoney(data.price),startDate:date,status:data.status,notes:String(data.notes||"").slice(0,2000)};
+    client.serviceAssignments=old?rows.map(r=>r.id===old.id?row:r):[...rows,row];
+    const file=getClientsFilePath(); fs.writeFileSync(file+".tmp",JSON.stringify(clients,null,2),"utf8"); fs.renameSync(file+".tmp",file);
+    return {assignments:client.serviceAssignments};
+});
+
 app.whenReady().then(createWindow);
 
 app.on("window-all-closed", () => {

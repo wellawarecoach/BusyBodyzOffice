@@ -46,6 +46,10 @@ export function getClientProfilePage(client) {
             </div>
 
             <div class="client-profile-grid">
+                <button id="client-services-button" class="profile-module-card" type="button">
+                    <span class="profile-module-title">Services & Packages</span>
+                    <span class="profile-module-description">Agreed pricing and service assignments</span>
+                </button>
                 <button
                     id="personal-information-button"
                     class="profile-module-card"

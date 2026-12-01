@@ -1,6 +1,6 @@
 import { dashboardPage } from "./pages/dashboard.js";
 import { clientsPage } from "./pages/clients.js";
-import { servicesPage } from "./pages/services.js";
+import { servicesPage, initializeServices, openClientServices } from "./pages/services.js";
 import { invoicesPage } from "./pages/invoices.js";
 import { marketingPage } from "./pages/marketing.js";
 import { reportsPage } from "./pages/reports.js";
@@ -52,6 +52,7 @@ function loadPage(pageName) {
     if (activeSidebarButton) {
         activeSidebarButton.classList.add("active");
     }
+    if (pageName === "services") initializeServices();
     if (pageName === "invoices") {
         initializeInvoicePage();
     }
@@ -344,6 +345,12 @@ async function initializeInvoicePage() {
     }
 }
 function initializeClientProfilePage(client) {
+    document.getElementById("client-services-button")?.addEventListener("click", () => {
+        openClientServices(client, () => {
+            document.getElementById("workspace").innerHTML = getClientProfilePage(client);
+            initializeClientProfilePage(client);
+        });
+    });
     const backButton = document.getElementById(
         "back-to-clients-button"
     );

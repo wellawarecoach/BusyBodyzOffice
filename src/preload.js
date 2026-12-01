@@ -6,6 +6,10 @@ const {
 contextBridge.exposeInMainWorld("busyBodyz", {
     appName: "BusyBodyzOffice",
     version: "0.3",
+    getServiceCatalogue: () => ipcRenderer.invoke("bb20-list"),
+    saveService: (data) => ipcRenderer.invoke("bb20-save", data),
+    getClientServices: (id) => ipcRenderer.invoke("bb20-client-list", id),
+    saveClientService: (data) => ipcRenderer.invoke("bb20-assign", data),
 
     chooseInvoiceFolder: () =>
         ipcRenderer.invoke("choose-invoice-folder"),

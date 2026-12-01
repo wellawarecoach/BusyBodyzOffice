@@ -1,9 +1,32 @@
-export function servicesPage() {
-    return `
-    <div class="page-card">
-      <h3>Services</h3>
-      <p>Manage coaching services, reset sessions, packages, and pricing.</p>
-      <button class="primary-btn">+ Add Service</button>
-    </div>
-  `;
+const categories=["Private studio","Semi-private","In-home","Online","Group","Reset","Other"];
+const units=["Monthly","Session","Hourly","Package"];
+const money=n=>new Intl.NumberFormat("en-CA",{style:"currency",currency:"CAD"}).format(n);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const options=(items)=>items.map(v=>`<option>${esc(v)}</option>`).join("");
+export function servicesPage(){return `<section class="bb20 page-card"><h3>Service catalogue</h3><p>Prices in CAD, before applicable taxes. Packages and agreed client rates are managed separately.</p><button class="primary-btn" id="bb20-add">+ Add Service</button><p id="bb20-message" role="status"></p><div id="bb20-editor"></div><div class="bb20-fields"><label>Search<input id="bb20-search" type="search"></label><label>Category<select id="bb20-category"><option>All</option>${options(categories)}</select></label><label>Status<select id="bb20-status"><option>Active</option><option>Archived</option><option>All</option></select></label></div><div id="bb20-list"></div></section>`;}
+async function request(method,data){const r=await window.busyBodyz[method](data);if(!r.success)throw new Error(r.error||"Request failed");return r;}
+export async function initializeServices(){
+ const root=document.querySelector(".bb20"); if(!root)return;
+ const q=id=>root.querySelector("#bb20-"+id); const message=t=>q("message").textContent=t; let rows=[];
+ function render(){const search=q("search").value.toLowerCase(),category=q("category").value,status=q("status").value;
+ const filtered=rows.filter(r=>r.name.toLowerCase().includes(search)&&(category==="All"||r.category===category)&&(status==="All"||r.active===(status==="Active")));
+ q("list").innerHTML=`<p>${filtered.length} of ${rows.length} services</p>`+filtered.map(r=>`<article class="bb20-item"><strong>${esc(r.name)}</strong><p>${esc(r.category)} · ${money(r.price)} / ${esc(r.unit)}${r.sessions?` · ${r.sessions} sessions`:""} · ${r.active?"Active":"Archived"}</p><p>${esc(r.notes)}</p><button class="secondary-btn" data-edit="${esc(r.id)}">Edit</button> <button class="secondary-btn" data-toggle="${esc(r.id)}">${r.active?"Archive":"Restore"}</button></article>`).join("");
+ q("list").querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>editor(rows.find(r=>r.id===b.dataset.edit)));
+ q("list").querySelectorAll("[data-toggle]").forEach(b=>b.onclick=async()=>{const r=rows.find(r=>r.id===b.dataset.toggle);b.disabled=true;try{rows=(await request("saveService",{...r,active:!r.active})).services;render();message("Service updated.");}catch(e){message(e.message);b.disabled=false;}});
+ }
+ function editor(r={active:true}){q("editor").innerHTML=`<form class="bb20-item"><h3>${r.id?"Edit":"Add"} service</h3><div class="bb20-fields"><label>Name<input name="name" required maxlength="160" value="${esc(r.name)}"></label><label>Category<select name="category">${options(categories)}</select></label><label>Billing unit<select name="unit">${options(units)}</select></label><label>Price (CAD)<input name="price" type="number" min="0" max="1000000" step="0.01" required value="${esc(r.price)}"></label><label>Included sessions (optional)<input name="sessions" type="number" min="1" step="1" value="${esc(r.sessions)}"></label><label>Notes<input name="notes" maxlength="2000" value="${esc(r.notes)}"></label></div><button class="primary-btn">Save</button> <button type="button" class="secondary-btn" data-cancel>Cancel</button></form>`;
+ const f=q("editor").querySelector("form");f.category.value=r.category||categories[0];f.unit.value=r.unit||units[0];f.querySelector("[data-cancel]").onclick=()=>q("editor").replaceChildren();f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector("button");b.disabled=true;try{rows=(await request("saveService",{...r,...Object.fromEntries(new FormData(f))})).services;q("editor").replaceChildren();render();message("Service saved.");}catch(e){message(e.message);b.disabled=false;}};
+ }
+ q("add").onclick=()=>editor();["search","category","status"].forEach(id=>q(id).oninput=render);
+ try{rows=(await request("getServiceCatalogue")).services;render();}catch(e){message(e.message);q("add").disabled=true;}
+}
+export async function openClientServices(client,back){
+ document.getElementById("workspace").innerHTML=`<section class="bb20 page-card"><button class="secondary-btn" id="bb20-back">← Back to Profile</button><h3>Services & Packages — ${esc(client.firstName)} ${esc(client.lastName)}</h3><p>Agreed rates are independent of later catalogue changes.</p><p role="status" id="bb20-message"></p><button class="primary-btn" id="bb20-add">+ Assign Service</button><div id="bb20-editor"></div><div id="bb20-list"></div></section>`;
+ const root=document.querySelector(".bb20"),q=id=>root.querySelector("#bb20-"+id),message=t=>q("message").textContent=t;let rows=[],services=[];q("back").onclick=back;q("add").disabled=true;
+ function render(){q("list").innerHTML=rows.length?rows.map(r=>`<article class="bb20-item"><strong>${esc(r.name)}</strong><p>${money(r.price)} / ${esc(r.unit)} · ${esc(r.status)} · Start ${esc(r.startDate)}${r.sessions?` · ${r.sessions} sessions`:""}</p><p>${esc(r.notes)}</p><button class="secondary-btn" data-edit="${esc(r.id)}">Edit assignment</button></article>`).join(""):"<p>No assigned services yet.</p>";q("list").querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>editor(rows.find(r=>r.id===b.dataset.edit)));}
+ function editor(r){const active=services.filter(s=>s.active);if(!r&&!active.length){message("Create an active service first.");return;}
+ q("editor").innerHTML=`<form class="bb20-item"><div class="bb20-fields">${r?`<p>${esc(r.name)}</p>`:`<label>Service<select name="serviceId">${active.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} — ${money(s.price)} / ${esc(s.unit)}</option>`).join("")}</select></label>`}<label>Agreed price (CAD)<input name="price" type="number" min="0" max="1000000" step="0.01" required value="${esc(r?.price??active[0]?.price)}"></label><label>Start date<input name="startDate" type="date" required value="${esc(r?.startDate||new Date().toLocaleDateString("en-CA"))}"></label><label>Status<select name="status"><option>Active</option><option>Ended</option></select></label><label>Notes<input name="notes" maxlength="2000" value="${esc(r?.notes)}"></label></div><button class="primary-btn">Save assignment</button> <button type="button" class="secondary-btn" data-cancel>Cancel</button></form>`;
+ const f=q("editor").querySelector("form");f.status.value=r?.status||"Active";if(!r)f.serviceId.onchange=()=>{f.price.value=active.find(s=>s.id===f.serviceId.value).price;};f.querySelector("[data-cancel]").onclick=()=>q("editor").replaceChildren();f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector("button");b.disabled=true;try{rows=(await request("saveClientService",{id:r?.id,clientId:client.id,...Object.fromEntries(new FormData(f))})).assignments;q("editor").replaceChildren();render();message("Assignment saved.");}catch(e){message(e.message);b.disabled=false;}};
+ }
+ q("add").onclick=()=>editor();try{const result=await request("getClientServices",client.id);rows=result.assignments;services=result.services;render();q("add").disabled=false;}catch(e){message(e.message);}
 }

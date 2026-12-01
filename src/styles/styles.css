@@ -706,3 +706,9 @@ body {
         overflow: visible !important;
     }
 }
+/* Batch 20 */
+.bb20-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin:16px 0; }
+.bb20-fields label { display:flex; flex-direction:column; gap:5px; }
+.bb20-fields input,.bb20-fields select { padding:9px; border:1px solid #aaa; border-radius:5px; min-width:0; }
+.bb20-item { border:1px solid #b9c1ca; border-radius:8px; padding:14px; margin:12px 0; }
+.bb20-item p { margin:8px 0; }
