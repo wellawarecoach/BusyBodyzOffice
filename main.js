@@ -2703,3 +2703,26 @@ serviceHandler("bb22-delete-assignment",data=>{
     const file=getClientsFilePath();fs.writeFileSync(file+".tmp",JSON.stringify(clients,null,2),"utf8");fs.renameSync(file+".tmp",file);
     return {assignments:client.serviceAssignments};
 });
+
+// Batch 23 — local calendar, independent of billing.
+const calendarFile=()=>path.join(app.getPath('userData'),'busybodyz-appointments.json');
+function calendarRead(){const f=calendarFile();if(!fs.existsSync(f))return [];const rows=JSON.parse(fs.readFileSync(f,'utf8'));if(!Array.isArray(rows))throw Error('Invalid appointment data; file preserved.');return rows;}
+function calendarWrite(rows){const f=calendarFile();fs.writeFileSync(f+'.tmp',JSON.stringify(rows,null,2));fs.renameSync(f+'.tmp',f);}
+const calendarStatuses=['Scheduled','Completed','Cancelled','Rescheduled','No-show'];
+function calendarDate(s){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;}
+function calendarMinutes(s){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(s))throw Error('Choose a valid time.');return Number(s.slice(0,2))*60+Number(s.slice(3));}
+serviceHandler('bb23-list',()=>({appointments:calendarRead()}));
+serviceHandler('bb23-save',d=>{
+ const rows=calendarRead(),old=rows.find(r=>r.id===d.id);if(d.id&&!old)throw Error('Appointment not found.');
+ const title=String(d.title||'').trim(),date=String(d.date||''),start=String(d.start||''),duration=Number(d.duration),type=d.type,status=d.status;
+ if(!title||title.length>160||!calendarDate(date)||!Number.isInteger(duration)||duration<5||duration>720||calendarMinutes(start)+duration>1440||!['Private','Semi-private','Group','Other'].includes(type)||!calendarStatuses.includes(status))throw Error('Check title, date, time, duration and status. Appointments must end by midnight.');
+ const clients=readClients(),ids=[...new Set(Array.isArray(d.clientIds)?d.clientIds:[])];
+ if(ids.length>100||ids.some(id=>!clients.some(c=>c.id===id))||type==='Private'&&ids.length!==1||type==='Semi-private'&&ids.length!==2||type==='Group'&&ids.length<2)throw Error('Choose the appropriate number of clients.');
+ const participants=ids.map(id=>{const c=clients.find(c=>c.id===id),aid=d.assignments?.[id]||'',prior=old?.participants.find(p=>p.clientId===id),a=(c.serviceAssignments||[]).find(x=>x.id===aid&&(x.status==='Active'||prior?.assignmentId===aid));if(aid&&!a&&prior?.assignmentId!==aid)throw Error('Choose an active assignment.');return {clientId:id,name:[c.firstName,c.lastName].filter(Boolean).join(' '),assignmentId:aid,serviceId:a?.serviceId||prior?.serviceId||'',serviceName:a?.name||(aid?prior?.serviceName:'')||''};});
+ const count=old?1:Number(d.count||1),interval=Number(d.interval||7);if(!Number.isInteger(count)||count<1||count>52||![1,7,14,28].includes(interval))throw Error('Invalid recurrence.');
+ const seriesId=old?.seriesId||(count>1?serviceUuid():'');const additions=[];
+ for(let i=0;i<count;i++){const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()+i*interval);const dayString=day.toISOString().slice(0,10);const row={id:old?.id||serviceUuid(),seriesId,title,date:dayString,start,duration,type,status,participants,location:String(d.location||'').slice(0,300),notes:String(d.notes||'').slice(0,2000)};
+ const conflict=[...rows,...additions].find(x=>x.id!==row.id&&x.date===row.date&&!['Cancelled','Rescheduled'].includes(x.status)&&!['Cancelled','Rescheduled'].includes(row.status)&&calendarMinutes(x.start)<calendarMinutes(start)+duration&&calendarMinutes(start)<calendarMinutes(x.start)+x.duration);if(conflict)throw Error('Scheduling conflict on '+dayString+' with '+conflict.title+' at '+conflict.start+'. No changes saved.');additions.push(row);}
+ const next=[...rows.filter(x=>x.id!==d.id),...additions];calendarWrite(next);return {appointments:next};
+});
+serviceHandler('bb23-delete',id=>{const rows=calendarRead(),r=rows.find(x=>x.id===id);if(!r)throw Error('Appointment not found.');if(r.status==='Completed')throw Error('Completed appointments are retained for history.');const next=rows.filter(x=>x.id!==id);calendarWrite(next);return {appointments:next};});

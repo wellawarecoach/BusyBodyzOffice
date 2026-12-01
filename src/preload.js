@@ -4,6 +4,9 @@ const {
 } = require("electron");
 
 contextBridge.exposeInMainWorld("busyBodyz", {
+    listAppointments: () => ipcRenderer.invoke('bb23-list'),
+    saveAppointment: d => ipcRenderer.invoke('bb23-save',d),
+    deleteAppointment: id => ipcRenderer.invoke('bb23-delete',id),
     restoreInvoiceFocus: () => ipcRenderer.invoke("bb21-restore-focus"),
     listInvoices: () => ipcRenderer.invoke('bb21-list'),
     saveInvoice: d => ipcRenderer.invoke('bb21-save',d),

@@ -1,3 +1,4 @@
+import { calendarPage, initializeCalendar } from "./pages/calendar.js";
 import { dashboardPage } from "./pages/dashboard.js";
 import { clientsPage } from "./pages/clients.js";
 import { servicesPage, initializeServices, openClientServices } from "./pages/services.js";
@@ -16,6 +17,7 @@ console.log(
     window.busyBodyz?.version
 );
 const pageMeta = {
+    calendar: ["Calendar", "Manage appointments and scheduling."],
     dashboard: ["Dashboard", "Your BusyBodyz command centre."],
     clients: ["Clients", "Manage client profiles, notes, goals, assessments, and progress."],
     services: ["Services", "Manage services, pricing, packages, and categories."],
@@ -26,6 +28,7 @@ const pageMeta = {
 };
 
 const pages = {
+    calendar: calendarPage,
     dashboard: dashboardPage,
     clients: clientsPage,
     services: servicesPage,
@@ -52,6 +55,7 @@ function loadPage(pageName) {
     if (activeSidebarButton) {
         activeSidebarButton.classList.add("active");
     }
+    if (pageName === "calendar") initializeCalendar();
     if (pageName === "services") initializeServices();
     if (pageName === "invoices") {
         initializeInvoicePage();
