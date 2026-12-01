@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("busyBodyz", {
     exportInvoice: id => ipcRenderer.invoke('bb21-pdf',id),
     appName: "BusyBodyzOffice",
     version: "0.3",
+    deleteService: data => ipcRenderer.invoke("bb22-delete-service", data),
+    deleteClientService: data => ipcRenderer.invoke("bb22-delete-assignment", data),
     getServiceCatalogue: () => ipcRenderer.invoke("bb20-list"),
     saveService: (data) => ipcRenderer.invoke("bb20-save", data),
     getClientServices: (id) => ipcRenderer.invoke("bb20-client-list", id),

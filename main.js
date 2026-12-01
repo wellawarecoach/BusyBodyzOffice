@@ -2675,3 +2675,31 @@ ipcMain.handle("bb21-restore-focus", (event) => {
     event.sender.focus();
     return true;
 });
+
+// Batch 22 — permanent deletion with server-side dependency checks.
+function deletionInvoiceItems(){
+    return invoiceRead().flatMap(r=>{
+        if(!Array.isArray(r.items)) throw Error("Invalid invoice items; deletion blocked.");
+        return r.items;
+    });
+}
+serviceHandler("bb22-delete-service",data=>{
+    const rows=readServiceCatalogue(), id=data?.id;
+    if(!rows.some(r=>r.id===id)) throw Error("Service not found.");
+    const clients=serviceClients();
+    if(clients.some(c=>(c.serviceAssignments||[]).some(a=>a.serviceId===id))) throw Error("Service has client assignments. Archive it or remove unused assignments first.");
+    if(deletionInvoiceItems().some(i=>i.serviceId===id)) throw Error("Service is linked to an invoice. Archive it instead.");
+    const services=rows.filter(r=>r.id!==id), file=path.join(app.getPath("userData"),"busybodyz-services.json");
+    fs.writeFileSync(file+".tmp",JSON.stringify(services,null,2),"utf8");fs.renameSync(file+".tmp",file);
+    return {services};
+});
+serviceHandler("bb22-delete-assignment",data=>{
+    const clients=serviceClients(),client=clients.find(c=>c.id===data?.clientId),id=data?.id;
+    if(!client) throw Error("Client not found.");
+    const rows=client.serviceAssignments||[];
+    if(!rows.some(r=>r.id===id)) throw Error("Assignment not found.");
+    if(deletionInvoiceItems().some(i=>i.assignmentId===id)) throw Error("Assignment is linked to an invoice (including drafts). End it instead.");
+    client.serviceAssignments=rows.filter(r=>r.id!==id);
+    const file=getClientsFilePath();fs.writeFileSync(file+".tmp",JSON.stringify(clients,null,2),"utf8");fs.renameSync(file+".tmp",file);
+    return {assignments:client.serviceAssignments};
+});
