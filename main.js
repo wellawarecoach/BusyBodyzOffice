@@ -2840,7 +2840,23 @@ serviceHandler('bb24-history', id => {
     const invoices = invoiceRead();
     const packages = (client?.serviceAssignments || []).filter(row => row.unit === 'Package')
         .map(assignment => ({ id: assignment.id, cycles: finance.packageCycles(invoices, appointments, client, assignment) }));
-    return { history: sessionHistory(appointments, id), packages };
+    const history = sessionHistory(appointments, id);
+    const month = localInvoiceDate().slice(0, 7);
+    const pending = appointments.filter(row => row.status === 'Completed' &&
+        !(row.attendance || []).some(entry => entry.clientId === id))
+        .flatMap(row => row.participants.filter(participant => participant.clientId === id));
+    const serviceCounts = (client?.serviceAssignments || []).map(assignment => {
+        const entries = history.filter(entry => entry.assignmentId === assignment.id);
+        const attended = entries.filter(entry => entry.outcome === 'Attended');
+        const chargeable = entries.filter(entry => entry.chargeable);
+        return {
+            id: assignment.id, attended: attended.length, chargeable: chargeable.length,
+            attendedThisMonth: attended.filter(entry => entry.date.startsWith(month)).length,
+            chargeableThisMonth: chargeable.filter(entry => entry.date.startsWith(month)).length,
+            pending: pending.filter(entry => entry.assignmentId === assignment.id).length
+        };
+    });
+    return { history, packages, serviceCounts };
 });
 serviceHandler('bb24-attendance',d=>{
  const rows=calendarRead(),r=rows.find(x=>x.id===d.id);if(!r)throw Error('Appointment not found.');

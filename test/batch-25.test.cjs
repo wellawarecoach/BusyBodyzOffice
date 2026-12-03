@@ -241,3 +241,20 @@ test('empty installation safely opens the finance workspace', t => {
     const state = c.ok('bb25-list');
     assert.equal(state.invoices.length + state.clients.length + state.sessions.length, 0);
 });
+
+test('Client Services counts saved attendance separately from completion and charges', t => {
+    const c = context(t);
+    const app = c.appointment([['alice', 'hour'], ['bob', 'session']]);
+    const counts = (clientId, id) => c.ok('bb24-history', clientId).serviceCounts.find(row => row.id === id);
+    assert.equal(counts('alice', 'hour').pending, 1);
+    assert.equal(counts('alice', 'hour').attended, 0);
+    c.ok('bb24-attendance', c.attend(app, {
+        alice: { chargeable: false }, bob: { outcome: 'No-show' }
+    }));
+    assert.equal(counts('alice', 'hour').pending, 0);
+    assert.equal(counts('alice', 'hour').attended, 1);
+    assert.equal(counts('alice', 'hour').chargeable, 0);
+    assert.equal(counts('bob', 'session').attended, 0);
+    assert.equal(counts('bob', 'session').chargeable, 1);
+    assert.equal(c.ok('bb25-list').sessions.length, 1);
+});
