@@ -7,6 +7,17 @@ const {
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const finance = require("./financial");
+
+// Optional isolated profile for manual validation and copied test records.
+if (process.env.BUSYBODYZ_TEST_PROFILE) {
+    const profile = process.env.BUSYBODYZ_TEST_PROFILE;
+    if (!path.isAbsolute(profile) || path.resolve(profile) === path.resolve(app.getPath('userData'))) {
+        throw Error('Choose a separate absolute path for the BusyBodyz test profile.');
+    }
+    fs.mkdirSync(profile, { recursive: true });
+    app.setPath('userData', profile);
+}
 function getSettingsFilePath() {
     return path.join(
         app.getPath("userData"),
@@ -2622,7 +2633,7 @@ serviceHandler("bb20-save",data=>{
 });
 function serviceClients() {
     const file=getClientsFilePath();
-    const rows=JSON.parse(fs.readFileSync(file,"utf8"));
+    const rows=fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,"utf8")) : [];
     if(!Array.isArray(rows)) throw new Error("Invalid client data; existing file preserved.");
     return rows;
 }
@@ -2644,6 +2655,10 @@ serviceHandler("bb20-assign",data=>{
     const date=String(data.startDate||"");
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date) throw new Error("Choose a valid start date.");
     const row={id:old?.id||serviceUuid(),serviceId:old?.serviceId||service.id,name:service.name,category:service.category,unit:service.unit,sessions:service.sessions,price:serviceMoney(data.price),startDate:date,status:data.status,notes:String(data.notes||"").slice(0,2000)};
+    if (old?.endDate) row.endDate = old.endDate;
+    if (row.status === 'Ended' && old?.status !== 'Ended') row.endDate = localInvoiceDate();
+    if (row.status === 'Active') delete row.endDate;
+    if (row.unit === 'Package' && (!old || old.packageLedgerRequired)) row.packageLedgerRequired = true;
     client.serviceAssignments=old?rows.map(r=>r.id===old.id?row:r):[...rows,row];
     const file=getClientsFilePath(); fs.writeFileSync(file+".tmp",JSON.stringify(clients,null,2),"utf8"); fs.renameSync(file+".tmp",file);
     return {assignments:client.serviceAssignments};
@@ -2656,13 +2671,95 @@ function invoiceWrite(rows){const f=invoiceFile();fs.writeFileSync(f+'.tmp',JSON
 function invoiceDate(v){if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw Error('Invalid date');return v;}
 function cents(v){return Math.round(serviceMoney(v)*100);}
 serviceHandler('bb21-list',()=>({invoices:invoiceRead(),clients:serviceClients().map(c=>({id:c.id,name:[c.firstName,c.lastName].filter(Boolean).join(' '),assignments:c.serviceAssignments||[]}))}));
-serviceHandler('bb21-save',d=>{const rows=invoiceRead(),old=rows.find(r=>r.id===d.id);if(d.id&&!old)throw Error('Invoice not found');if(old&&old.status!=='Draft')throw Error('Only drafts can be edited');const client=serviceClients().find(c=>c.id===d.clientId);if(!client)throw Error('Choose a client');const number=String(d.number||'').trim();if(!/^[A-Za-z0-9-]{1,40}$/.test(number)||rows.some(r=>r.id!==d.id&&r.number.toLowerCase()===number.toLowerCase()))throw Error('Enter a unique invoice number');const date=invoiceDate(d.date),due=invoiceDate(d.due);if(due<date)throw Error('Due date precedes invoice date');if(!Array.isArray(d.items)||!d.items.length||d.items.length>200)throw Error('Add invoice items');const items=d.items.map(i=>{const description=String(i.description||'').trim().slice(0,500),qty=Number(i.qty),rate=cents(i.rate);if(!description||!Number.isFinite(qty)||qty<=0||qty>10000)throw Error('Invalid invoice item');const assignmentId=i.assignmentId||null;const assignment=assignmentId&&(client.serviceAssignments||[]).find(a=>a.id===assignmentId);if(assignmentId&&!assignment)throw Error('Assignment not found');return {description,qty,rate,amount:Math.round(qty*rate),assignmentId,serviceId:assignment?.serviceId||null};});const subtotal=items.reduce((s,i)=>s+i.amount,0),discount=cents(d.discount),taxRate=Number(d.taxRate);if(discount>subtotal||!Number.isFinite(taxRate)||taxRate<0||taxRate>100)throw Error('Invalid discount or tax');const tax=Math.round((subtotal-discount)*taxRate/100),total=subtotal-discount+tax;const row={id:old?.id||serviceUuid(),number,clientId:client.id,clientName:[client.firstName,client.lastName].filter(Boolean).join(' '),date,due,items,subtotal,discount,taxRate,tax,total,status:d.issue?'Issued':'Draft',payments:[],notes:String(d.notes||'').slice(0,2000)};invoiceWrite(old?rows.map(r=>r.id===old.id?row:r):[...rows,row]);return {invoice:row};});
-serviceHandler('bb21-payment',d=>{const rows=invoiceRead(),r=rows.find(r=>r.id===d.id);if(!r||r.status!=='Issued')throw Error('Issue invoice first');const amount=cents(d.amount),balance=r.total-r.payments.reduce((s,p)=>s+p.amount,0);if(amount<=0||amount>balance)throw Error('Payment must be positive and not exceed balance');r.payments.push({id:serviceUuid(),date:invoiceDate(d.date),amount,method:String(d.method||'').slice(0,100),reference:String(d.reference||'').slice(0,200)});invoiceWrite(rows);return {invoice:r};});
+function localInvoiceDate() {
+    const date = new Date();
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+        .map(value => String(value).padStart(2, '0')).join('-');
+}
+
+function invoiceTotals(items, discount, taxRate) {
+    const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
+    if (discount > subtotal || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
+        throw Error('Invalid discount or tax');
+    }
+    const tax = Math.round((subtotal - discount) * taxRate / 100);
+    return { subtotal, discount, taxRate, tax, total: subtotal - discount + tax };
+}
+
+serviceHandler('bb21-save', data => {
+    const rows = invoiceRead();
+    const old = rows.find(row => row.id === data.id);
+    if (data.id && !old) throw Error('Invoice not found');
+    if (old && old.status !== 'Draft') throw Error('Only drafts can be edited');
+    const client = serviceClients().find(row => row.id === data.clientId);
+    if (!client) throw Error('Choose a client');
+    const linked = old?.billingKind;
+    if (linked && old.clientId !== client.id) throw Error('Billing links require the original client.');
+    const number = String(data.number || '').trim();
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(number) ||
+        rows.some(row => row.id !== data.id && row.number.toLowerCase() === number.toLowerCase())) {
+        throw Error('Enter a unique invoice number');
+    }
+    const date = invoiceDate(data.date);
+    const due = invoiceDate(data.due);
+    if (due < date) throw Error('Due date precedes invoice date');
+    if (!Array.isArray(data.items) || !data.items.length || data.items.length > 200) throw Error('Add invoice items');
+    const lockedItems = (old?.items || []).filter(item => item.billingLineId);
+    const submittedLinks = data.items.filter(item => item.billingLineId);
+    if (submittedLinks.length !== lockedItems.length ||
+        lockedItems.some(item => submittedLinks.filter(input => input.billingLineId === item.billingLineId).length !== 1)) {
+        throw Error('Keep every linked billing line on the draft. Void the draft to release its billing links.');
+    }
+    const items = data.items.map(input => {
+        if (input.billingLineId) return lockedItems.find(item => item.billingLineId === input.billingLineId);
+        const description = String(input.description || '').trim().slice(0, 500);
+        const qty = Number(input.qty);
+        const rate = cents(input.rate);
+        if (!description || !Number.isFinite(qty) || qty <= 0 || qty > 10000) throw Error('Invalid invoice item');
+        const assignmentId = input.assignmentId || null;
+        const assignment = assignmentId && (client.serviceAssignments || []).find(row => row.id === assignmentId);
+        if (assignmentId && !assignment) throw Error('Assignment not found');
+        if (linked && assignmentId && lockedItems.some(item => item.assignmentId === assignmentId)) {
+            throw Error('This agreement is already represented by a linked billing line.');
+        }
+        return { description, qty, rate, amount: Math.round(qty * rate), assignmentId, serviceId: assignment?.serviceId || null };
+    });
+    const row = {
+        ...old, id: old?.id || serviceUuid(), number, clientId: client.id, clientName: finance.clientName(client),
+        date, due, items, ...invoiceTotals(items, cents(data.discount), Number(data.taxRate)),
+        status: data.issue ? 'Issued' : 'Draft', payments: [], notes: String(data.notes || '').slice(0, 2000)
+    };
+    if (data.issue) row.issuedDate = localInvoiceDate();
+    finance.audit(row, data.issue ? 'Invoice issued' : old ? 'Draft updated' : 'Draft created', { total: row.total });
+    invoiceWrite(old ? rows.map(item => item.id === old.id ? row : item) : [...rows, row]);
+    return { invoice: row };
+});
+
+function paymentEntry(data, amount) {
+    return { id: serviceUuid(), date: invoiceDate(data.date), amount,
+        method: String(data.method || '').slice(0, 100), reference: String(data.reference || '').slice(0, 200) };
+}
+
+serviceHandler('bb21-payment', data => {
+    const rows = invoiceRead();
+    const row = rows.find(invoice => invoice.id === data.id);
+    if (!row || row.status !== 'Issued') throw Error('Issue invoice first');
+    const requestId = data.requestId && String(data.requestId).slice(0, 100);
+    if (requestId && row.payments.some(payment => payment.requestId === requestId)) return { invoice: row };
+    const amount = cents(data.amount);
+    if (amount <= 0 || amount > row.total - finance.netPaid(row)) throw Error('Payment must be positive and not exceed balance');
+    const payment = { ...paymentEntry(data, amount), requestId };
+    row.payments.push(payment);
+    finance.audit(row, 'Payment recorded', { paymentId: payment.id, amount });
+    invoiceWrite(rows);
+    return { invoice: row };
+});
 const invoiceEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const invoiceMoney=n=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(n/100);
-ipcMain.handle('bb21-pdf',async(_e,id)=>{let win;try{const r=invoiceRead().find(x=>x.id===id);if(!r)throw Error('Invoice not found');const e=invoiceEsc,m=invoiceMoney,paid=r.payments.reduce((s,p)=>s+p.amount,0);const html=`<!doctype html><meta charset="utf-8"><style>body{font:14px Arial;padding:36px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ccc;text-align:left}h1{margin-bottom:0}</style><h1>BusyBodyz</h1><p>Energy & Performance Solutions</p><h2>${e(r.status==='Draft'?'DRAFT ': '')}Invoice ${e(r.number)}</h2><p>Bill to: ${e(r.clientName)}<br>Date: ${e(r.date)} · Due: ${e(r.due)}</p><table><tr><th>Description</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr>${r.items.map(i=>`<tr><td>${e(i.description)}</td><td>${i.qty}</td><td>${m(i.rate)}</td><td>${m(i.amount)}</td></tr>`).join('')}</table><p>Subtotal: ${m(r.subtotal)}<br>Discount: ${m(r.discount)}<br>Tax (${r.taxRate}%): ${m(r.tax)}<br>Total: ${m(r.total)}<br>Paid: ${m(paid)}<br>Balance: ${m(r.total-paid)}</p><p>${e(r.notes)}</p>`;const result=await dialog.showSaveDialog({defaultPath:path.join(readSettings().invoiceFolder||app.getPath('documents'),`Invoice-${r.number}.pdf`),filters:[{name:'PDF',extensions:['pdf']}]});if(result.canceled)return {success:true,canceled:true};win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));fs.writeFileSync(result.filePath,await win.webContents.printToPDF({pageSize:'Letter',printBackground:true}));return {success:true,filePath:result.filePath};}catch(e){return {success:false,error:e.message};}finally{if(win&&!win.isDestroyed())win.destroy();}});
+ipcMain.handle('bb21-pdf',async(_e,id)=>{let win;try{const r=invoiceRead().find(x=>x.id===id);if(!r)throw Error('Invoice not found');const e=invoiceEsc,m=invoiceMoney,paid=r.payments.reduce((s,p)=>s+p.amount,0);const html=`<!doctype html><meta charset="utf-8"><style>body{font:14px Arial;padding:36px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ccc;text-align:left}h1{margin-bottom:0}</style><h1>BusyBodyz</h1><p>Energy & Performance Solutions</p><h2>${e(r.status==='Draft'?'DRAFT ':r.status==='Voided'?'VOIDED ':'')}Invoice ${e(r.number)}</h2><p>Bill to: ${e(r.clientName)}<br>Date: ${e(r.date)} · Due: ${e(r.due)}</p><table><tr><th>Description</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr>${r.items.map(i=>`<tr><td>${e(i.description)}</td><td>${Number(i.qty.toFixed(4))}</td><td>${m(i.rate)}</td><td>${m(i.amount)}</td></tr>`).join('')}</table><p>Subtotal: ${m(r.subtotal)}<br>Discount: ${m(r.discount)}<br>Tax (${r.taxRate}%): ${m(r.tax)}<br>Total: ${m(r.total)}<br>Paid: ${m(paid)}<br>Balance: ${m(r.status==='Voided'?0:r.total-paid)}</p><p>${e(r.notes)}</p>`;const result=await dialog.showSaveDialog({defaultPath:path.join(readSettings().invoiceFolder||app.getPath('documents'),`${r.status === "Voided" ? "Voided-" : ""}Invoice-${r.number}.pdf`),filters:[{name:'PDF',extensions:['pdf']}]});if(result.canceled)return {success:true,canceled:true};win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));fs.writeFileSync(result.filePath,await win.webContents.printToPDF({pageSize:'Letter',printBackground:true}));return {success:true,filePath:result.filePath};}catch(e){return {success:false,error:e.message};}finally{if(win&&!win.isDestroyed())win.destroy();}});
 
-app.whenReady().then(createWindow);
+if (app.requestSingleInstanceLock()) app.whenReady().then(createWindow);
+else app.quit();
 
 app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
@@ -2720,10 +2817,15 @@ serviceHandler('bb23-save',d=>{
  const clients=readClients(),ids=[...new Set(Array.isArray(d.clientIds)?d.clientIds:[])];
  if(ids.length>100||ids.some(id=>!clients.some(c=>c.id===id))||type==='Private'&&ids.length!==1||type==='Semi-private'&&ids.length!==2||type==='Group'&&ids.length<2)throw Error('Choose the appropriate number of clients.');
  const participants=ids.map(id=>{const c=clients.find(c=>c.id===id),aid=d.assignments?.[id]||'',prior=old?.participants.find(p=>p.clientId===id),a=(c.serviceAssignments||[]).find(x=>x.id===aid&&(x.status==='Active'||prior?.assignmentId===aid));if(aid&&!a&&prior?.assignmentId!==aid)throw Error('Choose an active assignment.');return {clientId:id,name:[c.firstName,c.lastName].filter(Boolean).join(' '),assignmentId:aid,serviceId:a?.serviceId||prior?.serviceId||'',serviceName:a?.name||(aid?prior?.serviceName:'')||''};});
+ const linkedSessions = old && duration !== old.duration ? finance.sessionLinks(invoiceRead()) : null;
+ if (linkedSessions && (old.attendance || []).some(entry =>
+     linkedSessions.has(finance.sessionKey(old.id, entry.clientId)))) {
+     throw Error('Duration is protected while attendance is linked to an invoice.');
+ }
  if(old?.attendance?.length && (date!==old.date || status!==old.status || JSON.stringify(participants.map(p=>[p.clientId,p.assignmentId]))!==JSON.stringify(old.participants.map(p=>[p.clientId,p.assignmentId]))))throw Error('Attendance recorded: date, status and participants are protected.');
  const count=old?1:Number(d.count||1),interval=Number(d.interval||7);if(!Number.isInteger(count)||count<1||count>52||![1,7,14,28].includes(interval))throw Error('Invalid recurrence.');
  const seriesId=old?.seriesId||(count>1?serviceUuid():'');const additions=[];
- for(let i=0;i<count;i++){const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()+i*interval);const dayString=day.toISOString().slice(0,10);const row={id:old?.id||serviceUuid(),seriesId,attendance:old?.attendance||[],title,date:dayString,start,duration,type,status,participants,location:String(d.location||'').slice(0,300),notes:String(d.notes||'').slice(0,2000)};
+ for(let i=0;i<count;i++){const day=new Date(date+'T00:00:00Z');day.setUTCDate(day.getUTCDate()+i*interval);const dayString=day.toISOString().slice(0,10);const row={id:old?.id||serviceUuid(),seriesId,attendance:old?.attendance||[],financialAudit:old?.financialAudit||[],title,date:dayString,start,duration,type,status,participants,location:String(d.location||'').slice(0,300),notes:String(d.notes||'').slice(0,2000)};
  const conflict=[...rows,...additions].find(x=>x.id!==row.id&&x.date===row.date&&!['Cancelled','Rescheduled'].includes(x.status)&&!['Cancelled','Rescheduled'].includes(row.status)&&calendarMinutes(x.start)<calendarMinutes(start)+duration&&calendarMinutes(start)<calendarMinutes(x.start)+x.duration);if(conflict)throw Error('Scheduling conflict on '+dayString+' with '+conflict.title+' at '+conflict.start+'. No changes saved.');additions.push(row);}
  const next=[...rows.filter(x=>x.id!==d.id),...additions];calendarWrite(next);return {appointments:next};
 });
@@ -2732,12 +2834,240 @@ serviceHandler('bb23-delete',id=>{const rows=calendarRead(),r=rows.find(x=>x.id=
 // Batch 24: attendance lives with the appointment; balances are derived, never decremented twice.
 const attendanceOptions=['Attended','Absent','No-show','Late cancellation','Cancelled','Rescheduled'];
 function sessionHistory(rows,clientId){return rows.flatMap(r=>(r.attendance||[]).filter(p=>p.clientId===clientId).map(p=>({...p,appointmentId:r.id,date:r.date,title:r.title}))).sort((a,b)=>b.date.localeCompare(a.date));}
-serviceHandler('bb24-history',id=>({history:sessionHistory(calendarRead(),id)}));
+serviceHandler('bb24-history', id => {
+    const appointments = calendarRead();
+    const client = serviceClients().find(row => row.id === id);
+    const invoices = invoiceRead();
+    const packages = (client?.serviceAssignments || []).filter(row => row.unit === 'Package')
+        .map(assignment => ({ id: assignment.id, cycles: finance.packageCycles(invoices, appointments, client, assignment) }));
+    return { history: sessionHistory(appointments, id), packages };
+});
 serviceHandler('bb24-attendance',d=>{
  const rows=calendarRead(),r=rows.find(x=>x.id===d.id);if(!r)throw Error('Appointment not found.');
  if(!['Completed','Cancelled','No-show','Rescheduled'].includes(r.status))throw Error('Set appointment outcome before recording attendance.');
  if(!Array.isArray(d.entries)||d.entries.length!==r.participants.length||new Set(d.entries.map(x=>x.clientId)).size!==r.participants.length)throw Error('Record each participant once.');
- const clients=serviceClients();
- const entries=r.participants.map(p=>{const e=d.entries.find(x=>x.clientId===p.clientId);if(!e||!attendanceOptions.includes(e.outcome)||typeof e.chargeable!=='boolean')throw Error('Choose attendance for each participant.');if(e.chargeable&&['Cancelled','Rescheduled','Absent'].includes(e.outcome))throw Error('This outcome cannot be chargeable.');if(r.status!=='Completed'&&e.outcome==='Attended')throw Error('Attended requires a completed appointment.');const prior=r.attendance?.find(x=>x.clientId===p.clientId);const aid=e.assignmentId??p.assignmentId;const a=(clients.find(c=>c.id===p.clientId)?.serviceAssignments||[]).find(a=>a.id===aid);if(aid&&!a)throw Error('Assigned service missing.');if(e.chargeable&&!aid)throw Error('Choose an assigned service for '+p.name+' before recording chargeable attendance.');if(aid!==p.assignmentId&&a?.status!=='Active')throw Error('Choose an active assignment for correction.');if(aid!==p.assignmentId&&a?.startDate>r.date)throw Error('Assignment starts after appointment date.');const capacity=a?.unit==='Package'?a.sessions:null;if(a?.unit==='Package'&&(!Number.isInteger(capacity)||capacity<1))throw Error('Invalid package capacity.');const used=Number.isInteger(capacity)&&capacity>0&&e.chargeable?1:0;const others=sessionHistory(rows,p.clientId).filter(x=>x.appointmentId!==r.id&&x.assignmentId===aid).reduce((s,x)=>s+x.used,0);if(used&&others+used>capacity)throw Error('Package exhausted for '+p.name+'.');return {...p,assignmentId:aid,serviceId:a?.serviceId||'',serviceName:a?.name||'',outcome:e.outcome,chargeable:e.chargeable,capacity,used};});
+ const clients = serviceClients();
+ const invoices = invoiceRead();
+ const links = finance.sessionLinks(invoices);
+ const entries = r.participants.map(participant => {
+     const entry = d.entries.find(item => item.clientId === participant.clientId);
+     const prior = r.attendance?.find(item => item.clientId === participant.clientId);
+     if (!entry || !attendanceOptions.includes(entry.outcome) || typeof entry.chargeable !== 'boolean') {
+         throw Error('Choose attendance for each participant.');
+     }
+     const assignmentId = entry.assignmentId ?? participant.assignmentId;
+     const unchanged = prior && prior.outcome === entry.outcome && prior.chargeable === entry.chargeable &&
+         prior.assignmentId === assignmentId;
+     if (unchanged) return prior;
+     if (prior?.chargeable && finance.live(invoices).some(invoice => invoice.clientId === participant.clientId &&
+         invoice.billingPeriod === r.date.slice(0, 7) &&
+         invoice.items.some(item => item.assignmentId === prior.assignmentId))) {
+         throw Error('Attendance is linked to a monthly invoice for ' + participant.name + '.');
+     }
+     if (links.has(finance.sessionKey(r.id, participant.clientId))) {
+         throw Error('Attendance is linked to an invoice for ' + participant.name + '.');
+     }
+     if (entry.chargeable && ['Cancelled','Rescheduled','Absent'].includes(entry.outcome)) {
+         throw Error('This outcome cannot be chargeable.');
+     }
+     if (r.status !== 'Completed' && entry.outcome === 'Attended') throw Error('Attended requires a completed appointment.');
+     const client = clients.find(item => item.id === participant.clientId);
+     const assignment = (client?.serviceAssignments || []).find(item => item.id === assignmentId);
+     if (assignmentId && !assignment) throw Error('Assigned service missing.');
+     if (entry.chargeable && !assignment) throw Error('Choose an assigned service for ' + participant.name + '.');
+     if (assignmentId !== participant.assignmentId && assignment?.status !== 'Active') {
+         throw Error('Choose an active assignment for correction.');
+     }
+     if (assignment && assignment.startDate > r.date) throw Error('Assignment starts after appointment date.');
+     let capacity = assignment?.unit === 'Package' ? assignment.sessions : null;
+     if (assignment?.unit === 'Package' && (!Number.isInteger(capacity) || capacity < 1)) {
+         throw Error('Invalid package capacity.');
+     }
+     let packageCycleId = null;
+     const used = assignment?.unit === 'Package' && entry.chargeable ? 1 : 0;
+     if (used) {
+         const cycles = finance.packageCycles(invoices, rows, client, assignment);
+         const eligible = cycles.filter(cycle => cycle.eligible && cycle.date <= r.date &&
+             cycle.used - (prior?.assignmentId === assignmentId && (prior.packageCycleId || null) === cycle.id ? prior.used : 0) < cycle.capacity);
+         const cycle = eligible.find(item => prior?.used && prior.assignmentId === assignmentId &&
+             item.id === (prior.packageCycleId || null)) || eligible.sort((a,b) => a.date.localeCompare(b.date))[0];
+         if (!cycle) throw Error('Package exhausted or no paid package available for ' + participant.name + '.');
+         capacity = cycle.capacity;
+         packageCycleId = cycle.id;
+     }
+     const sameAgreement = prior?.assignmentId === assignmentId;
+     return { ...participant, assignmentId, serviceId: assignment?.serviceId || '', serviceName: assignment?.name || '',
+         outcome: entry.outcome, chargeable: entry.chargeable, capacity, used, packageCycleId,
+         billingUnit: (sameAgreement ? prior.billingUnit : undefined) ?? assignment?.unit,
+         agreedPrice: (sameAgreement ? prior.agreedPrice : undefined) ?? assignment?.price };
+ });
+ for (const entry of entries) {
+     const prior = r.attendance?.find(item => item.clientId === entry.clientId);
+     if (entry === prior || (!entry.used && !prior?.used)) continue;
+     (r.financialAudit ||= []).push({
+         timestamp: new Date().toISOString(), action: 'Package attendance updated',
+         clientId: entry.clientId, clientName: entry.name, appointmentId: r.id, appointmentDate: r.date,
+         before: prior ? { assignmentId: prior.assignmentId, cycleId: prior.packageCycleId, used: prior.used } : null,
+         after: { assignmentId: entry.assignmentId, cycleId: entry.packageCycleId, used: entry.used }
+     });
+ }
  r.participants=r.participants.map(p=>{const a=entries.find(e=>e.clientId===p.clientId);return {...p,assignmentId:a.assignmentId,serviceId:a.serviceId,serviceName:a.serviceName};});r.attendance=entries;calendarWrite(rows);return {appointments:rows};
+});
+
+function billingDraft(rows, client, items, metadata, date, taxRate) {
+    const id = serviceUuid();
+    const invoice = {
+        id, number: 'BB-' + id, clientId: client.id, clientName: finance.clientName(client),
+        date, due: date, status: 'Draft', payments: [], notes: '', ...metadata,
+        items: items.map(item => ({ ...item, billingLineId: serviceUuid() }))
+    };
+    Object.assign(invoice, invoiceTotals(items, 0, taxRate));
+    finance.audit(invoice, 'Billing draft generated', { kind: metadata.billingKind, total: invoice.total });
+    rows.push(invoice);
+    return invoice;
+}
+
+serviceHandler('bb25-list', () => {
+    const invoices = invoiceRead();
+    const appointments = calendarRead();
+    const clients = serviceClients();
+    return {
+        invoices,
+        sessions: finance.unbilled(appointments, clients, invoices),
+        clients: clients.map(client => ({
+            id: client.id, name: finance.clientName(client),
+            monthly: (client.serviceAssignments || []).filter(assignment => assignment.unit === 'Monthly'),
+            packages: (client.serviceAssignments || []).filter(assignment => assignment.unit === 'Package').map(assignment => ({
+                ...assignment, cycles: finance.packageCycles(invoices, appointments, client, assignment)
+            }))
+        })),
+        attendanceAudit: appointments.flatMap(appointment => appointment.financialAudit || [])
+    };
+});
+
+serviceHandler('bb25-generate', data => {
+    const rows = invoiceRead();
+    const clients = serviceClients();
+    const date = invoiceDate(data.date);
+    const taxRate = Number(data.taxRate);
+    const generated = [];
+    if (data.kind === 'Session') {
+        if (!Array.isArray(data.keys) || !data.keys.length || new Set(data.keys).size !== data.keys.length) {
+            throw Error('Select one or more distinct unbilled sessions.');
+        }
+        const available = new Map(finance.unbilled(calendarRead(), clients, rows).map(session => [session.key, session]));
+        const byClient = new Map();
+        for (const key of data.keys) {
+            const session = available.get(key);
+            if (!session) throw Error('A selected session is no longer available for billing.');
+            const items = byClient.get(session.clientId) || [];
+            items.push(session.item);
+            if (items.length > 200) throw Error('Select at most 200 sessions per client at a time.');
+            byClient.set(session.clientId, items);
+        }
+        for (const [clientId, items] of byClient) {
+            generated.push(billingDraft(rows, clients.find(client => client.id === clientId), items,
+                { billingKind: 'Session' }, date, taxRate));
+        }
+    } else {
+        const client = clients.find(row => row.id === data.clientId);
+        if (!client) throw Error('Choose a client.');
+        if (data.kind === 'Monthly') {
+            const period = String(data.period || '');
+            invoiceDate(period + '-01');
+            if (finance.live(rows).some(row => row.clientId === client.id && row.billingPeriod === period)) {
+                throw Error('A monthly invoice already exists for this client and period.');
+            }
+            const agreements = finance.coveredMonths(client, period);
+            if (!agreements.length) throw Error('No monthly agreements cover this period.');
+            const items = agreements.map(agreement => {
+                const rate = cents(agreement.price);
+                return { description: agreement.name + ' — ' + period, qty: 1, rate, amount: rate,
+                    assignmentId: agreement.id, serviceId: agreement.serviceId };
+            });
+            if (items.length > 200) throw Error('Too many monthly agreements on one invoice.');
+            generated.push(billingDraft(rows, client, items, { billingKind: 'Monthly', billingPeriod: period }, date, taxRate));
+        } else if (data.kind === 'Package') {
+            const assignment = client.serviceAssignments?.find(row =>
+                row.id === data.assignmentId && row.unit === 'Package' && row.status === 'Active');
+            if (!assignment || !Number.isInteger(assignment.sessions) || assignment.sessions < 1) {
+                throw Error('Choose an active package agreement with a valid session count.');
+            }
+            const startDate = invoiceDate(data.startDate);
+            if (startDate < assignment.startDate) throw Error('The package starts before the agreement.');
+            if (finance.live(rows).some(row => row.clientId === client.id &&
+                row.packagePurchase?.assignmentId === assignment.id && row.packagePurchase.startDate === startDate)) {
+                throw Error('This package agreement already has a purchase starting on that date.');
+            }
+            const rate = cents(assignment.price);
+            const item = { description: assignment.name + ' — ' + assignment.sessions + ' sessions from ' + startDate,
+                qty: 1, rate, amount: rate, assignmentId: assignment.id, serviceId: assignment.serviceId };
+            generated.push(billingDraft(rows, client, [item], { billingKind: 'Package',
+                packagePurchase: { assignmentId: assignment.id, startDate, capacity: assignment.sessions }
+            }, date, taxRate));
+        } else {
+            throw Error('Choose a billing action.');
+        }
+    }
+    invoiceWrite(rows);
+    return { invoices: generated };
+});
+
+function financialReason(value) {
+    const reason = String(value || '').trim().slice(0, 500);
+    if (!reason) throw Error('Enter a reason for the audit history.');
+    return reason;
+}
+
+function purchaseHasUsage(invoice) {
+    return invoice.packagePurchase && finance.packageUsage(calendarRead(), invoice.clientId,
+        invoice.packagePurchase.assignmentId, invoice.id) > 0;
+}
+
+serviceHandler('bb25-void', data => {
+    const invoices = invoiceRead();
+    const invoice = invoices.find(row => row.id === data.id);
+    if (!invoice || !['Draft', 'Issued'].includes(invoice.status)) throw Error('Choose an active invoice.');
+    const reason = financialReason(data.reason);
+    if (finance.netPaid(invoice) !== 0) throw Error('Reverse recorded payments before voiding this invoice.');
+    if (purchaseHasUsage(invoice)) throw Error('This package has attendance allocated to it.');
+    invoice.voidedFrom = invoice.status;
+    invoice.status = 'Voided';
+    finance.audit(invoice, 'Invoice voided', { reason });
+    invoiceWrite(invoices);
+    return { invoice };
+});
+
+serviceHandler('bb25-adjust-payment', data => {
+    const invoices = invoiceRead();
+    const invoice = invoices.find(row => row.id === data.id);
+    if (!invoice || invoice.status !== 'Issued') throw Error('Choose an issued invoice.');
+    const original = invoice.payments.find(payment => payment.id === data.paymentId && payment.amount > 0);
+    if (!original || invoice.payments.some(payment => payment.reverses === original.id)) {
+        throw Error('Choose a payment that has not been reversed.');
+    }
+    const reason = financialReason(data.reason);
+    const reversed = { ...paymentEntry(data, -original.amount), reverses: original.id, reason };
+    if (reversed.date < original.date) throw Error('The adjustment date precedes the original payment.');
+    const amount = data.mode === 'Correction' ? cents(data.amount) : 0;
+    if (!['Correction', 'Reversal'].includes(data.mode) || (data.mode === 'Correction' && !amount)) {
+        throw Error('Choose a reversal or enter a positive corrected amount.');
+    }
+    const newPaid = finance.netPaid(invoice) - original.amount + amount;
+    if (newPaid < 0 || newPaid > invoice.total) throw Error('The adjustment would produce an invalid balance.');
+    if (newPaid !== invoice.total && purchaseHasUsage(invoice)) {
+        throw Error('The correction would leave a used prepaid package unpaid.');
+    }
+    invoice.payments.push(reversed);
+    let replacement;
+    if (amount) {
+        replacement = { ...paymentEntry(data, amount), corrects: original.id };
+        invoice.payments.push(replacement);
+    }
+    finance.audit(invoice, amount ? 'Payment corrected' : 'Payment reversed', {
+        reason, paymentId: original.id, reversalId: reversed.id, replacementId: replacement?.id,
+        amount: amount - original.amount
+    });
+    invoiceWrite(invoices);
+    return { invoice };
 });
