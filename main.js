@@ -2856,7 +2856,18 @@ serviceHandler('bb24-history', id => {
             pending: pending.filter(entry => entry.assignmentId === assignment.id).length
         };
     });
-    return { history, packages, serviceCounts };
+    const serviceInvoices = invoices.filter(invoice => invoice.clientId === id).map(invoice => {
+        const paid = finance.netPaid(invoice);
+        const status = invoice.status !== 'Issued' ? invoice.status :
+            paid >= invoice.total ? 'Paid in full' : paid > 0 ? 'Partially paid' : 'Unpaid';
+        return {
+            number: invoice.number, date: invoice.date, billingPeriod: invoice.billingPeriod,
+            assignmentIds: [...new Set(invoice.items.map(item => item.assignmentId).filter(Boolean))],
+            packageAssignmentId: invoice.packagePurchase?.assignmentId,
+            status
+        };
+    }).sort((first, second) => second.date.localeCompare(first.date));
+    return { history, packages, serviceCounts, serviceInvoices };
 });
 serviceHandler('bb24-attendance',d=>{
  const rows=calendarRead(),r=rows.find(x=>x.id===d.id);if(!r)throw Error('Appointment not found.');

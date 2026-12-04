@@ -258,3 +258,34 @@ test('Client Services counts saved attendance separately from completion and cha
     assert.equal(counts('bob', 'session').chargeable, 1);
     assert.equal(c.ok('bb25-list').sessions.length, 1);
 });
+
+test('Client Services shows each participant’s invoice payment status without adding package credits', t => {
+    const c = context(t);
+    const clients = c.read('clients');
+    clients.push({ id: 'casey', firstName: 'Casey', serviceAssignments: [
+        { ...assignment('third', 'Package', 120, 3), packageLedgerRequired: true }
+    ] });
+    c.write('clients', clients);
+    c.appointment([['alice', 'package'], ['bob', 'session'], ['casey', 'third']], { type: 'Group' });
+    const participants = [['alice', 'package'], ['bob', 'session'], ['casey', 'third']];
+    const invoices = participants.map(([clientId, assignmentId], index) => {
+        const row = c.ok('bb21-save', {
+            clientId, number: 'Group-' + index, date, due: date, issue: true,
+            items: [{ description: 'Group coaching', qty: 1, rate: 120, assignmentId }],
+            taxRate: 0, discount: 0
+        }).invoice;
+        c.ok('bb21-payment', { id: row.id, date, amount: 120 });
+        return row;
+    });
+    for (const [index, [id, assignmentId]] of participants.entries()) {
+        const { serviceInvoices } = c.ok('bb24-history', id);
+        assert.equal(serviceInvoices.length, 1);
+        assert.equal(serviceInvoices[0].number, invoices[index].number);
+        assert.equal(serviceInvoices[0].assignmentIds[0], assignmentId);
+        assert.equal(serviceInvoices[0].status, 'Paid in full');
+    }
+    assert.equal(c.ok('bb24-history', 'casey').packages[0].cycles.length, 0);
+    const paid = c.read('invoices')[0].payments[0];
+    c.ok('bb25-adjust-payment', { id: invoices[0].id, date, mode: 'Reversal', reason: 'Test reversal', paymentId: paid.id });
+    assert.equal(c.ok('bb24-history', 'alice').serviceInvoices[0].status, 'Unpaid');
+});
