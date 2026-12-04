@@ -2777,7 +2777,7 @@ ipcMain.handle("bb21-restore-focus", (event) => {
 function deletionInvoiceItems(){
     return invoiceRead().flatMap(r=>{
         if(!Array.isArray(r.items)) throw Error("Invalid invoice items; deletion blocked.");
-        return r.items;
+        return r.packagePurchase ? [...r.items, r.packagePurchase] : r.items;
     });
 }
 serviceHandler("bb22-delete-service",data=>{
@@ -2839,7 +2839,12 @@ serviceHandler('bb24-history', id => {
     const client = serviceClients().find(row => row.id === id);
     const invoices = invoiceRead();
     const packages = (client?.serviceAssignments || []).filter(row => row.unit === 'Package')
-        .map(assignment => ({ id: assignment.id, cycles: finance.packageCycles(invoices, appointments, client, assignment) }));
+        .map(assignment => ({
+            id: assignment.id, cycles: finance.packageCycles(invoices, appointments, client, assignment),
+            paidInvoiceCandidates: invoices.filter(invoice => packageInvoiceCandidate(invoice, client.id, assignment))
+                .map(invoice => ({ id: invoice.id, number: invoice.number, date: invoice.date,
+                    description: invoice.items[0].description, total: invoice.total }))
+        }));
     const history = sessionHistory(appointments, id);
     const month = localInvoiceDate().slice(0, 7);
     const pending = appointments.filter(row => row.status === 'Completed' &&
@@ -2862,7 +2867,7 @@ serviceHandler('bb24-history', id => {
             paid >= invoice.total ? 'Paid in full' : paid > 0 ? 'Partially paid' : 'Unpaid';
         return {
             number: invoice.number, date: invoice.date, billingPeriod: invoice.billingPeriod,
-            assignmentIds: [...new Set(invoice.items.map(item => item.assignmentId).filter(Boolean))],
+            assignmentIds: [...new Set([...invoice.items.map(item => item.assignmentId), invoice.packagePurchase?.assignmentId].filter(Boolean))],
             packageAssignmentId: invoice.packagePurchase?.assignmentId,
             status
         };
@@ -3095,6 +3100,36 @@ serviceHandler('bb25-adjust-payment', data => {
         reason, paymentId: original.id, reversalId: reversed.id, replacementId: replacement?.id,
         amount: amount - original.amount
     });
+    invoiceWrite(invoices);
+    return { invoice };
+});
+
+
+function packageInvoiceCandidate(invoice, clientId, assignment) {
+    const line = invoice.items[0];
+    return assignment.status === 'Active' && assignment.packageLedgerRequired && Number.isInteger(assignment.sessions) && assignment.sessions > 0 &&
+        invoice.clientId === clientId && invoice.status === 'Issued' && !invoice.billingKind && !invoice.packagePurchase &&
+        invoice.total > 0 && finance.netPaid(invoice) === invoice.total && invoice.items.length === 1 &&
+        invoice.discount === 0 && line.qty === 1 && line.amount === Math.round(assignment.price * 100) &&
+        (!line.assignmentId || line.assignmentId === assignment.id);
+}
+
+serviceHandler('bb25-link-package-payment', data => {
+    const client = serviceClients().find(row => row.id === data.clientId);
+    const assignment = client?.serviceAssignments?.find(row => row.id === data.assignmentId && row.unit === 'Package');
+    const invoices = invoiceRead();
+    const invoice = invoices.find(row => row.id === data.invoiceId);
+    if (!assignment || !invoice || !packageInvoiceCandidate(invoice, client.id, assignment)) {
+        throw Error('Choose an eligible paid invoice for this active package assignment.');
+    }
+    const startDate = invoiceDate(data.startDate);
+    if (startDate < assignment.startDate) throw Error('The package starts before the agreement.');
+    if (finance.live(invoices).some(row => row.clientId === client.id &&
+        row.packagePurchase?.assignmentId === assignment.id && row.packagePurchase.startDate === startDate)) {
+        throw Error('This package agreement already has a purchase starting on that date.');
+    }
+    invoice.packagePurchase = { assignmentId: assignment.id, startDate, capacity: assignment.sessions };
+    finance.audit(invoice, 'Existing paid invoice applied to package', invoice.packagePurchase);
     invoiceWrite(invoices);
     return { invoice };
 });

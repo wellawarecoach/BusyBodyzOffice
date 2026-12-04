@@ -289,3 +289,25 @@ test('Client Services shows each participant’s invoice payment status without 
     c.ok('bb25-adjust-payment', { id: invoices[0].id, date, mode: 'Reversal', reason: 'Test reversal', paymentId: paid.id });
     assert.equal(c.ok('bb24-history', 'alice').serviceInvoices[0].status, 'Unpaid');
 });
+
+test('an existing paid invoice can be applied once to the correct package', t => {
+    const c = context(t);
+    const invoice = c.ok('bb21-save', {
+        clientId: 'alice', number: '30', date, due: date, issue: true,
+        items: [{ description: 'Group coaching package', qty: 1, rate: 250 }], taxRate: 0, discount: 0
+    }).invoice;
+    const input = { clientId: 'alice', assignmentId: 'package', invoiceId: invoice.id, startDate: date };
+    c.reject('bb25-link-package-payment', input, /eligible paid invoice/);
+    const paid = c.ok('bb21-payment', { id: invoice.id, date, amount: 250 }).invoice;
+    const view = () => c.ok('bb24-history', 'alice');
+    assert.equal(view().packages[0].paidInvoiceCandidates.length, 1);
+    c.reject('bb25-link-package-payment', { ...input, clientId: 'bob' }, /eligible paid invoice/);
+    const linked = c.ok('bb25-link-package-payment', input).invoice;
+    assert.equal(linked.payments[0].id, paid.payments[0].id);
+    assert.deepEqual(linked.items, paid.items);
+    assert.equal(view().serviceInvoices[0].assignmentIds[0], 'package');
+    assert.equal(view().packages[0].cycles[0].capacity, 1);
+    assert.equal(view().packages[0].cycles[0].eligible, true);
+    c.reject('bb25-link-package-payment', input, /eligible paid invoice/);
+    c.reject('bb22-delete-assignment', { clientId: 'alice', id: 'package' }, /linked to an invoice/);
+});

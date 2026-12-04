@@ -4,6 +4,7 @@ const {
 } = require("electron");
 
 contextBridge.exposeInMainWorld("busyBodyz", {
+    linkPackagePayment: data => ipcRenderer.invoke('bb25-link-package-payment', data),
     listFinances: () => ipcRenderer.invoke('bb25-list'),
     generateBillingDrafts: data => ipcRenderer.invoke('bb25-generate', data),
     voidInvoice: data => ipcRenderer.invoke('bb25-void', data),

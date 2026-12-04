@@ -73,7 +73,38 @@ export async function openClientServices(client,back){
              ${esc(invoice.status)}${withoutPackage ? ' · No package sessions added by this invoice' : ''}</p>`;
      }).join('')}</details>`;
  }
- function render(){q("list").innerHTML=rows.length?rows.map(r=>`<article class="bb20-item"><strong>${esc(r.name)}</strong><p>${money(r.price)} / ${esc(r.unit)} · ${esc(r.status)} · Start ${esc(r.startDate)}${r.sessions?` · ${r.sessions} sessions`:""}</p><p>${esc(r.notes)}</p>${sessionSummary(r)}${paymentHistory(r)}${r.unit === 'Package' ? `<p>${packageSummary(r.id)}</p>` : ''}<button class="secondary-btn" data-edit="${esc(r.id)}">Edit assignment</button> <button class="secondary-btn" data-delete="${esc(r.id)}">Delete assignment</button></article>`).join(""):"<p>No assigned services yet.</p>";q("list").querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>editor(rows.find(r=>r.id===b.dataset.edit)));bindDeletion(q,rows,async id=>{rows=(await request("deleteClientService",{id,clientId:client.id})).assignments;},render,message);}
+ function packagePaymentForm(assignment) {
+     const candidates = packages.find(row => row.id === assignment.id)?.paidInvoiceCandidates || [];
+     if (!candidates.length) return '';
+     return `<details><summary>Apply existing paid invoice to this package</summary>
+         <form data-package-payment="${esc(assignment.id)}">
+             <p>Confirm the invoice covers this package of ${assignment.sessions} sessions.</p>
+             <label>Paid invoice <select name="invoiceId" required><option value="">Choose an invoice</option>${
+                 candidates.map(invoice => `<option value="${esc(invoice.id)}">#${esc(invoice.number)} · ${esc(invoice.date)} ·
+                     ${money(invoice.total / 100)} · ${esc(invoice.description)}</option>`).join('')}</select></label>
+             <label>Package start <input type="date" name="startDate" value="${esc(assignment.startDate)}"
+                 min="${esc(assignment.startDate)}" required></label>
+             <button type="submit">Apply payment to package</button>
+             <p role="status" data-package-error></p>
+         </form></details>`;
+ }
+ async function linkPackagePayment(event) {
+     event.preventDefault();
+     const form = event.currentTarget;
+     const button = form.querySelector('button');
+     button.disabled = true;
+     try {
+         await request('linkPackagePayment', { ...Object.fromEntries(new FormData(form)),
+             clientId: client.id, assignmentId: form.dataset.packagePayment });
+         await openClientServices(client, back);
+         const status = document.getElementById('bb20-message');
+         if (status) status.textContent = 'Existing payment applied to the package.';
+     } catch (error) {
+         form.querySelector('[data-package-error]').textContent = error.message;
+         button.disabled = false;
+     }
+ }
+ function render(){q("list").innerHTML=rows.length?rows.map(r=>`<article class="bb20-item"><strong>${esc(r.name)}</strong><p>${money(r.price)} / ${esc(r.unit)} · ${esc(r.status)} · Start ${esc(r.startDate)}${r.sessions?` · ${r.sessions} sessions`:""}</p><p>${esc(r.notes)}</p>${sessionSummary(r)}${paymentHistory(r)}${r.unit === 'Package' ? `<p>${packageSummary(r.id)}</p>${packagePaymentForm(r)}` : ''}<button class="secondary-btn" data-edit="${esc(r.id)}">Edit assignment</button> <button class="secondary-btn" data-delete="${esc(r.id)}">Delete assignment</button></article>`).join(""):"<p>No assigned services yet.</p>";q("list").querySelectorAll("[data-package-payment]").forEach(form=>form.onsubmit=linkPackagePayment);q("list").querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>editor(rows.find(r=>r.id===b.dataset.edit)));bindDeletion(q,rows,async id=>{rows=(await request("deleteClientService",{id,clientId:client.id})).assignments;},render,message);}
  function editor(r){const active=services.filter(s=>s.active);if(!r&&!active.length){message("Create an active service first.");return;}
  q("editor").innerHTML=`<form class="bb20-item"><div class="bb20-fields">${r?`<p>${esc(r.name)}</p>`:`<label>Service<select name="serviceId">${active.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} — ${money(s.price)} / ${esc(s.unit)}</option>`).join("")}</select></label>`}<label>Agreed price (CAD)<input name="price" type="number" min="0" max="1000000" step="0.01" required value="${esc(r?.price??active[0]?.price)}"></label><label>Start date<input name="startDate" type="date" required value="${esc(r?.startDate||new Date().toLocaleDateString("en-CA"))}"></label><label>Status<select name="status"><option>Active</option><option>Ended</option></select></label><label>Notes<input name="notes" maxlength="2000" value="${esc(r?.notes)}"></label></div><button class="primary-btn">Save assignment</button> <button type="button" class="secondary-btn" data-cancel>Cancel</button></form>`;
  const f=q("editor").querySelector("form");f.status.value=r?.status||"Active";if(!r)f.serviceId.onchange=()=>{f.price.value=active.find(s=>s.id===f.serviceId.value).price;};f.querySelector("[data-cancel]").onclick=()=>{q("editor").replaceChildren();returnToService(q,r?.id);};f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector("button");b.disabled=true;try{rows=(await request("saveClientService",{id:r?.id,clientId:client.id,...Object.fromEntries(new FormData(f))})).assignments;({history,packages,serviceCounts,serviceInvoices}=await request("getSessionHistory",client.id));q("editor").replaceChildren();render();message("Assignment saved.");returnToService(q,r?.id);}catch(e){message(e.message);b.disabled=false;}};
