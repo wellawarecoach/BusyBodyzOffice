@@ -311,3 +311,29 @@ test('an existing paid invoice can be applied once to the correct package', t =>
     c.reject('bb25-link-package-payment', input, /eligible paid invoice/);
     c.reject('bb22-delete-assignment', { clientId: 'alice', id: 'package' }, /linked to an invoice/);
 });
+
+test('a paid 12-session invoice can fund a matching 12-session package', t => {
+    const c = context(t);
+    const clients = c.read('clients');
+    Object.assign(clients[0].serviceAssignments.find(row => row.id === 'package'), { price: 600, sessions: 12 });
+    c.write('clients', clients);
+    const makeInvoice = (number, qty, rate) => {
+        const invoice = c.ok('bb21-save', {
+            clientId: 'alice', number, date, due: date, issue: true,
+            items: [{ description: 'Group coaching', qty, rate }], taxRate: 13, discount: 0
+        }).invoice;
+        c.ok('bb21-payment', { id: invoice.id, date, amount: invoice.total / 100 });
+        return invoice;
+    };
+    const correct = makeInvoice('Group-12', 12, 50);
+    makeInvoice('Group-10', 10, 60);
+    makeInvoice('Group-12-Wrong-Price', 12, 60);
+    const view = () => c.ok('bb24-history', 'alice').packages.find(row => row.id === 'package');
+    assert.deepEqual(Array.from(view().paidInvoiceCandidates, row => row.id), [correct.id]);
+    const linked = c.ok('bb25-link-package-payment', {
+        clientId: 'alice', assignmentId: 'package', invoiceId: correct.id, startDate: date
+    }).invoice;
+    assert.equal(linked.total, 67800);
+    assert.equal(view().cycles[0].capacity, 12);
+    assert.equal(view().cycles[0].eligible, true);
+});

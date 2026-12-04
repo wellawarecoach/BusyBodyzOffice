@@ -3110,7 +3110,8 @@ function packageInvoiceCandidate(invoice, clientId, assignment) {
     return assignment.status === 'Active' && assignment.packageLedgerRequired && Number.isInteger(assignment.sessions) && assignment.sessions > 0 &&
         invoice.clientId === clientId && invoice.status === 'Issued' && !invoice.billingKind && !invoice.packagePurchase &&
         invoice.total > 0 && finance.netPaid(invoice) === invoice.total && invoice.items.length === 1 &&
-        invoice.discount === 0 && line.qty === 1 && line.amount === Math.round(assignment.price * 100) &&
+        invoice.discount === 0 && (line.qty === 1 || line.qty === assignment.sessions) &&
+        line.amount === Math.round(assignment.price * 100) &&
         (!line.assignmentId || line.assignmentId === assignment.id);
 }
 
