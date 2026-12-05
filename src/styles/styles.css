@@ -712,3 +712,27 @@ body {
 .bb20-fields input,.bb20-fields select { padding:9px; border:1px solid #aaa; border-radius:5px; min-width:0; }
 .bb20-item { border:1px solid #b9c1ca; border-radius:8px; padding:14px; margin:12px 0; }
 .bb20-item p { margin:8px 0; }
+
+.business-report-section {
+    margin-block: 1.5rem;
+}
+
+.business-report-scroll {
+    overflow-x: auto;
+}
+
+.business-report-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.business-report-table th,
+.business-report-table td {
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid currentColor;
+    text-align: right;
+}
+
+.business-report-table th:first-child {
+    text-align: left;
+}

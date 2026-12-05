@@ -1,10 +1,10 @@
 import { calendarPage, initializeCalendar } from "./pages/calendar.js";
-import { dashboardPage } from "./pages/dashboard.js";
+import { dashboardPage, initializeBusinessDashboard } from "./pages/dashboard.js";
 import { clientsPage } from "./pages/clients.js";
 import { servicesPage, initializeServices, openClientServices } from "./pages/services.js";
 import { invoicesPage, initializeInvoiceLedger } from "./pages/invoices.js";
 import { marketingPage } from "./pages/marketing.js";
-import { reportsPage } from "./pages/reports.js";
+import { reportsPage, initializeBusinessReports } from "./pages/reports.js";
 import { settingsPage } from "./pages/settings.js";
 import { getClientProfilePage } from "./pages/client-profile.js";
 import { getClientPersonalInformationPage } from "./pages/client-personal-information.js";
@@ -23,7 +23,7 @@ const pageMeta = {
     services: ["Services", "Manage services, pricing, packages, and categories."],
     invoices: ["Invoices", "Create invoices, track payments, and monitor outstanding balances."],
     marketing: ["Marketing", "Track campaigns, physician outreach, leads, and results."],
-    reports: ["Reports", "Review revenue, growth, referrals, and business performance."],
+    reports: ["Reports", "Review invoicing, payments, and attendance."],
     settings: ["Settings", "Manage business details, branding, invoice settings, and preferences."]
 };
 
@@ -55,6 +55,8 @@ function loadPage(pageName) {
     if (activeSidebarButton) {
         activeSidebarButton.classList.add("active");
     }
+    if (pageName === "dashboard") initializeBusinessDashboard(() => loadPage("reports"));
+    if (pageName === "reports") initializeBusinessReports();
     if (pageName === "calendar") initializeCalendar();
     if (pageName === "services") initializeServices();
     if (pageName === "invoices") {
