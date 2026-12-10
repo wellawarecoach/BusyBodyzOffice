@@ -2759,7 +2759,7 @@ const invoiceEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const invoiceMoney=n=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(n/100);
 ipcMain.handle('bb21-pdf',async(_e,id)=>{let win;try{const r=invoiceRead().find(x=>x.id===id);if(!r)throw Error('Invoice not found');const e=invoiceEsc,m=invoiceMoney,paid=r.payments.reduce((s,p)=>s+p.amount,0);const html=`<!doctype html><meta charset="utf-8"><style>body{font:14px Arial;padding:36px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ccc;text-align:left}h1{margin-bottom:0}</style><h1>BusyBodyz</h1><p>Energy & Performance Solutions</p><h2>${e(r.status==='Draft'?'DRAFT ':r.status==='Voided'?'VOIDED ':'')}Invoice ${e(r.number)}</h2><p>Bill to: ${e(r.clientName)}<br>Date: ${e(r.date)} · Due: ${e(r.due)}</p><table><tr><th>Description</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr>${r.items.map(i=>`<tr><td>${e(i.description)}</td><td>${Number(i.qty.toFixed(4))}</td><td>${m(i.rate)}</td><td>${m(i.amount)}</td></tr>`).join('')}</table><p>Subtotal: ${m(r.subtotal)}<br>Discount: ${m(r.discount)}<br>Tax (${r.taxRate}%): ${m(r.tax)}<br>Total: ${m(r.total)}<br>Paid: ${m(paid)}<br>Balance: ${m(r.status==='Voided'?0:r.total-paid)}</p><p>${e(r.notes)}</p>`;const result=await dialog.showSaveDialog({defaultPath:path.join(readSettings().invoiceFolder||app.getPath('documents'),`${r.status === "Voided" ? "Voided-" : ""}Invoice-${r.number}.pdf`),filters:[{name:'PDF',extensions:['pdf']}]});if(result.canceled)return {success:true,canceled:true};win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));fs.writeFileSync(result.filePath,await win.webContents.printToPDF({pageSize:'Letter',printBackground:true}));return {success:true,filePath:result.filePath};}catch(e){return {success:false,error:e.message};}finally{if(win&&!win.isDestroyed())win.destroy();}});
 
-if (app.requestSingleInstanceLock()) app.whenReady().then(createWindow);
+if (app.requestSingleInstanceLock()) app.whenReady().then(startWithRecovery);
 else app.quit();
 
 app.on("window-all-closed", () => {
@@ -3225,4 +3225,110 @@ serviceHandler('bb27-copy-reminder', data => {
     }
     clipboard.writeText(data.text);
     return {};
+});
+
+const backups = require('./profile-backup');
+let backupError = '';
+let recoveryResult = null;
+
+function profileDirectory() {
+    return app.getPath('userData');
+}
+
+function startWithRecovery() {
+    try {
+        recoveryResult = backups.applyPendingRestore(profileDirectory());
+    } catch (error) {
+        dialog.showErrorBox('BusyBodyzOffice recovery paused',
+            error.message + '\nThe app will retry the queued restore at the next launch. Profile: ' + profileDirectory());
+        app.quit();
+        return;
+    }
+    createWindow();
+    runAutomaticBackup();
+    setInterval(runAutomaticBackup, 60 * 60 * 1000).unref();
+}
+
+function runAutomaticBackup() {
+    const profile = profileDirectory();
+    try {
+        if (backups.pendingRestore(profile)) return;
+        const { directory, frequency, lastAutomaticAt } = backups.backupPreferences(profile);
+        if (!backups.autoBackupDue(frequency, lastAutomaticAt)) return;
+        const lastBackup = backups.createBackup(profile, directory, 'automatic');
+        backups.backupPreferences(profile, { lastAutomaticAt: lastBackup.createdAt, lastBackup });
+        backupError = '';
+    } catch (error) {
+        backupError = error.message;
+    }
+}
+
+function backupStatus() {
+    const profile = profileDirectory();
+    return { ...backups.backupPreferences(profile),
+        isTest: Boolean(process.env.BUSYBODYZ_TEST_PROFILE),
+        restoreQueued: Boolean(backups.pendingRestore(profile)), recoveryResult, backupError,
+        business: { invoiceFolder: readSettings().invoiceFolder || '' } };
+}
+
+serviceHandler('bb28-settings', backupStatus);
+serviceHandler('bb28-backup-frequency', frequency => {
+    if (!['Off', 'Daily', 'Weekly'].includes(frequency)) throw Error('Choose a valid backup frequency.');
+    backups.backupPreferences(profileDirectory(), { frequency });
+    backupError = '';
+    runAutomaticBackup();
+    return backupStatus();
+});
+serviceHandler('bb28-backup-now', () => {
+    const profile = profileDirectory();
+    const lastBackup = backups.createBackup(profile, backups.backupPreferences(profile).directory);
+    backups.backupPreferences(profile, { lastBackup });
+    backupError = '';
+    return backupStatus();
+});
+
+function backupDialog(channel, handler) {
+    ipcMain.handle(channel, async () => {
+        try { return { success: true, ...await handler() }; }
+        catch (error) { return { success: false, error: error.message }; }
+    });
+}
+
+backupDialog('bb28-choose-backup-folder', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({ title: 'Choose backup folder',
+        properties: ['openDirectory', 'createDirectory'] });
+    if (canceled || !filePaths[0]) return { canceled: true };
+    backups.backupPreferences(profileDirectory(), { directory: filePaths[0] });
+    backupError = '';
+    runAutomaticBackup();
+    return backupStatus();
+});
+
+backupDialog('bb28-open-backup-folder', async () => {
+    const { directory } = backups.backupPreferences(profileDirectory());
+    fs.mkdirSync(directory, { recursive: true });
+    const error = await shell.openPath(directory);
+    if (error) throw Error(error);
+    return {};
+});
+
+backupDialog('bb28-restore-backup', async () => {
+    const profile = profileDirectory();
+    if (backups.pendingRestore(profile)) throw Error('A restore is already queued for the next launch.');
+    const result = await dialog.showOpenDialog({ title: 'Choose a BusyBodyzOffice backup file',
+        defaultPath: backups.backupPreferences(profile).directory,
+        filters: [{ name: 'BusyBodyzOffice backup', extensions: ['bbbackup'] }], properties: ['openFile'] });
+    if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    const file = result.filePaths[0];
+    const snapshot = backups.readBackup(file);
+    const confirmation = await dialog.showMessageBox({
+        type: 'warning', buttons: ['Cancel', 'Queue restore'], defaultId: 0, cancelId: 0,
+        title: 'Restore BusyBodyzOffice backup',
+        message: 'Replace app records in this profile at the next launch?',
+        detail: 'Backup: ' + path.basename(file) + '\nCreated: ' + new Date(snapshot.createdAt).toLocaleString() +
+            '\nProfile: ' + profile + '\n\nA pre-restore backup will be saved in the profile’s Backups folder.'
+    });
+    if (confirmation.response !== 1) return { canceled: true };
+    backups.queueRestore(profile, snapshot);
+    return backupStatus();
 });
