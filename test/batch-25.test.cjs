@@ -337,3 +337,63 @@ test('a paid 12-session invoice can fund a matching 12-session package', t => {
     assert.equal(view().cycles[0].capacity, 12);
     assert.equal(view().cycles[0].eligible, true);
 });
+
+test('business report separates billed totals, net receipts and current balances across dates', t => {
+    const c = context(t);
+    c.write('invoices', [
+        { clientId: 'alice', status: 'Issued', issuedDate: '2026-12-01', date: '2026-11-25',
+            total: 12000, items: [], payments: [{ date: '2026-12-02', amount: 4000 }] },
+        { clientId: 'bob', status: 'Draft', date: '2026-12-03', total: 9900, items: [], payments: [] },
+        { clientId: 'bob', status: 'Issued', date: '2026-11-15', total: 2500, items: [], payments: [] },
+        { clientId: 'alice', status: 'Voided', issuedDate: '2026-11-01', total: 2000, items: [],
+            payments: [{ date: '2026-11-10', amount: 2000 }, { date: '2026-12-04', amount: -2000 }] }
+    ]);
+    const december = { from: '2026-12-01', to: '2026-12-31' };
+    const report = c.ok('bb26-business-report', december).report;
+    assert.equal(report.summary.invoiced, 12000);
+    assert.equal(report.summary.payments, 2000);
+    assert.equal(report.summary.outstanding, 10500);
+    assert.equal(report.summary.invoiceCount, 1);
+    assert.equal(c.ok('bb26-business-report', { ...december, clientId: 'alice' }).report.summary.outstanding, 8000);
+    const november = c.ok('bb26-business-report', { from: '2026-11-01', to: '2026-11-30' }).report;
+    assert.equal(november.summary.invoiced, 2500);
+    assert.equal(november.summary.payments, 2000);
+    c.reject('bb26-business-report', { ...december, clientId: 'missing' }, /existing client/);
+    c.reject('bb26-business-report', { ...december, to: '2026-11-30' }, /start date/);
+});
+
+test('business report counts group appointments once and participant attendance individually', t => {
+    const c = context(t);
+    const group = c.appointment([['alice', 'hour'], ['bob', 'session']], { type: 'Group' });
+    c.ok('bb24-attendance', c.attend(group, { bob: { outcome: 'No-show', chargeable: false } }));
+    c.appointment([['bob', 'session']], { start: '10:00' });
+    const filters = { from: date, to: date };
+    const report = c.ok('bb26-business-report', filters).report;
+    assert.equal(report.summary.completedAppointments, 2);
+    assert.equal(report.summary.attended, 1);
+    assert.equal(report.summary.noShows, 1);
+    assert.equal(report.summary.awaitingAttendance, 1);
+    assert.equal(report.summary.unbilledCount, 1);
+    assert.equal(report.summary.unbilled, 9001);
+    assert.equal(report.months[0].attended, 1);
+    const bob = c.ok('bb26-business-report', { ...filters, clientId: 'bob' }).report;
+    assert.equal(bob.summary.completedAppointments, 2);
+    assert.equal(bob.summary.unbilledCount, 0);
+    assert.equal(bob.summary.attended, 0);
+    assert.equal(bob.summary.awaitingAttendance, 1);
+    assert.equal(bob.services[0].service, 'session');
+});
+
+test('CSV exports the filtered report and escapes spreadsheet formula markers', async t => {
+    const c = context(t);
+    c.write('clients', [{ id: 42, firstName: '=formula, "quoted"', serviceAssignments: [] }]);
+    c.write('invoices', [{ clientId: 42, date, status: 'Issued', total: 5000, items: [], payments: [] }]);
+    const filters = { from: date, to: date, clientId: '42' };
+    const result = await c.call('bb26-export-business-report', filters);
+    assert(result.success, result.error);
+    const csv = fs.readFileSync(result.filePath, 'utf8');
+    assert(csv.startsWith('\uFEFF'));
+    assert.match(csv, /"'=formula, ""quoted"""/);
+    assert.match(csv, /"50\.00","0\.00","50\.00"/);
+    assert.match(csv, /"2026-12"/);
+});

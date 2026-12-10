@@ -3134,3 +3134,36 @@ serviceHandler('bb25-link-package-payment', data => {
     invoiceWrite(invoices);
     return { invoice };
 });
+
+const { buildBusinessReport, businessReportCsv } = require('./business-report');
+
+function loadBusinessReport(data = {}) {
+    const today = localInvoiceDate();
+    const from = invoiceDate(data.from || today.slice(0, 7) + '-01');
+    const to = invoiceDate(data.to || today);
+    if (from > to) throw Error('The start date must be on or before the end date.');
+    if ((Date.parse(to) - Date.parse(from)) / 86400000 > 366 * 5) throw Error('Choose a range of five years or less.');
+    const clients = serviceClients();
+    const selected = data.clientId === '' || data.clientId == null ? null :
+        clients.find(row => String(row.id) === String(data.clientId));
+    if (selected === undefined) throw Error('Choose an existing client.');
+    const clientId = selected?.id ?? null;
+    return { ...buildBusinessReport({ clients, invoices: invoiceRead(), appointments: calendarRead(),
+        from, to, clientId, today }), from, to, clientId };
+}
+
+serviceHandler('bb26-business-report', data => ({ report: loadBusinessReport(data) }));
+ipcMain.handle('bb26-export-business-report', async (_event, data) => {
+    try {
+        const report = loadBusinessReport(data);
+        const result = await dialog.showSaveDialog({
+            defaultPath: 'BusyBodyz-Business-Report-' + report.from + '-to-' + report.to + '.csv',
+            filters: [{ name: 'CSV spreadsheet', extensions: ['csv'] }]
+        });
+        if (result.canceled || !result.filePath) return { success: true, canceled: true };
+        fs.writeFileSync(result.filePath, businessReportCsv(report), 'utf8');
+        return { success: true, filePath: result.filePath };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
