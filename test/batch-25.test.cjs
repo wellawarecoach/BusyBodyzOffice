@@ -397,3 +397,60 @@ test('CSV exports the filtered report and escapes spreadsheet formula markers', 
     assert.match(csv, /"50\.00","0\.00","50\.00"/);
     assert.match(csv, /"2026-12"/);
 });
+
+test('communication queue respects the window and keeps group reminders private', t => {
+    const { buildReminders } = require('../communications');
+    const clients = [
+        { id: 'alice', firstName: 'Alice', email: 'alice@example.test' },
+        { id: 'bob', firstName: 'Bob', email: 'bob@example.test' }
+    ];
+    const appointment = { id: 'group', date: '2026-12-15', start: '11:00', title: 'Group coaching', status: 'Scheduled',
+        location: 'Studio', participants: [{ clientId: 'alice' }, { clientId: 'bob' }] };
+    const invoices = [
+        { id: 'paid', clientId: 'alice', number: '1', status: 'Issued', due: '2026-12-14', total: 5000,
+            payments: [{ amount: 5000 }] },
+        { id: 'open', clientId: 'alice', number: '2', status: 'Issued', due: '2026-12-14', total: 5000,
+            payments: [{ amount: 3000 }] },
+        { id: 'draft', clientId: 'alice', number: '3', status: 'Draft', due: '2026-12-14', total: 5000, payments: [] }
+    ];
+    const input = { clients, history: [], today: '2026-12-15', through: '2026-12-21', nowTime: '10:00', invoices,
+        appointments: [appointment, { ...appointment, id: 'past', start: '09:00' },
+            { ...appointment, id: 'cancelled', status: 'Cancelled' }, { ...appointment, id: 'far', date: '2026-12-22' }] };
+    const queue = buildReminders(input);
+    assert.equal(queue.length, 3);
+    const group = queue.filter(row => row.type === 'Appointment');
+    assert.equal(group.length, 2);
+    assert.equal(group[0].recipient, 'alice@example.test');
+    assert.doesNotMatch(group[0].message, /Bob|bob@/);
+    assert.match(queue.find(row => row.type === 'Invoice').message, /20\.00 CAD/);
+    const history = [{ ...group[0], sentAt: '2026-12-15T14:15:00Z' }];
+    assert(buildReminders({ ...input, history }).find(row => row.key === group[0].key).sentAt);
+    assert.equal(buildReminders({ ...input, history, appointments: [{ ...appointment, start: '12:00' }] })
+        .find(row => row.key === group[0].key).sentAt, null);
+});
+
+test('reminder history rejects stale balances and duplicate sent logs and survives restart', t => {
+    const c = context(t);
+    const invoice = { id: 'invoice', clientId: 'alice', number: '4', status: 'Issued', due: '2020-01-01',
+        total: 5000, payments: [], items: [] };
+    c.write('invoices', [invoice]);
+    const reminder = () => c.ok('bb27-communications', { days: 7 }).reminders[0];
+    const original = reminder();
+    const input = { key: original.key, revision: original.revision, days: 7, channel: 'Email',
+        subject: 'Friendly reminder', message: 'Edited before sending' };
+    invoice.payments.push({ amount: 2000 });
+    c.write('invoices', [invoice]);
+    c.reject('bb27-log-reminder', input, /reminder changed/);
+    const edited = { ...input, revision: reminder().revision };
+    c.ok('bb27-log-reminder', edited);
+    c.reject('bb27-log-reminder', edited, /already been recorded/);
+    c.load();
+    assert(reminder().sentAt);
+    const history = c.ok('bb27-communications', { days: 7 }).history;
+    assert.equal(history.length, 1);
+    assert.equal(history[0].message, 'Edited before sending');
+    invoice.payments.push({ amount: 3000 });
+    c.write('invoices', [invoice]);
+    assert.equal(c.ok('bb27-communications', { days: 7 }).reminders.length, 0);
+    assert.equal(c.ok('bb27-communications', { days: 7 }).history.length, 1);
+});

@@ -736,3 +736,19 @@ body {
 .business-report-table th:first-child {
     text-align: left;
 }
+
+.communications-draft {
+    display: block;
+    margin-block: 0.75rem;
+}
+
+.communications-draft textarea {
+    display: block;
+    width: 100%;
+    max-width: 48rem;
+    font: inherit;
+}
+
+.communications-message {
+    white-space: pre-wrap;
+}

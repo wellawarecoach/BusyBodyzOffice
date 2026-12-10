@@ -3,6 +3,7 @@ const {
     BrowserWindow,
     ipcMain,
     dialog,
+    clipboard,
     shell
 } = require("electron");
 const path = require("path");
@@ -3166,4 +3167,62 @@ ipcMain.handle('bb26-export-business-report', async (_event, data) => {
     } catch (error) {
         return { success: false, error: error.message };
     }
+});
+
+const { buildReminders } = require('./communications');
+
+function communicationFile() {
+    return path.join(app.getPath('userData'), 'busybodyz-communications.json');
+}
+
+function communicationHistory() {
+    const file = communicationFile();
+    if (!fs.existsSync(file)) return [];
+    const history = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(history)) throw Error('Invalid communication history. The file was preserved.');
+    return history;
+}
+
+function communicationQueue(history, days) {
+    if (![1, 7, 14, 30].includes(days)) throw Error('Choose a valid reminder window.');
+    const now = new Date();
+    const today = localInvoiceDate();
+    const nowTime = [now.getHours(), now.getMinutes()].map(number => String(number).padStart(2, '0')).join(':');
+    const through = new Date(today + 'T00:00:00Z');
+    through.setUTCDate(through.getUTCDate() + days - 1);
+    return buildReminders({ history, clients: serviceClients(), invoices: invoiceRead(), appointments: calendarRead(),
+        today, nowTime, through: through.toISOString().slice(0, 10) });
+}
+
+serviceHandler('bb27-communications', (data = {}) => {
+    const history = communicationHistory();
+    return { reminders: communicationQueue(history, data.days ?? 7), history: [...history].reverse() };
+});
+
+serviceHandler('bb27-log-reminder', data => {
+    const history = communicationHistory();
+    const reminder = communicationQueue(history, data.days).find(row => row.key === data.key);
+    if (!reminder || reminder.revision !== data.revision) {
+        throw Error('This reminder changed. Refresh the queue and review the updated draft.');
+    }
+    if (reminder.sentAt) throw Error('This version has already been recorded as sent.');
+    const channel = data.channel;
+    if (!['Email', 'Text', 'Phone', 'Other'].includes(channel)) throw Error('Choose a contact method.');
+    const subject = String(data.subject || '').trim();
+    const message = String(data.message || '').trim();
+    if (!subject || subject.length > 200 || !message || message.length > 4000) throw Error('Enter a subject and message within the length limits.');
+    history.push({ key: reminder.key, revision: reminder.revision, type: reminder.type, label: reminder.label,
+        clientName: reminder.clientName, channel, subject, message, sentAt: new Date().toISOString() });
+    const file = communicationFile();
+    fs.writeFileSync(file + '.tmp', JSON.stringify(history, null, 2), 'utf8');
+    fs.renameSync(file + '.tmp', file);
+    return {};
+});
+
+serviceHandler('bb27-copy-reminder', data => {
+    if (typeof data?.text !== 'string' || !data.text.trim() || data.text.length > 5000) {
+        throw Error('Enter a message before copying.');
+    }
+    clipboard.writeText(data.text);
+    return {};
 });
