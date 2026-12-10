@@ -12,7 +12,12 @@ export function communicationsPage() {
                 <option>Appointment</option><option>Invoice</option></select></label>
             <label>Status <select data-filter><option value="">All reminders</option>
                 <option value="pending" selected>Pending</option><option value="sent">Recorded as sent</option></select></label>
-            <label>Search client or reminder <input data-search type="search"></label>
+            <div data-client-search>
+                <label>Search client or reminder <input data-search type="search" autocomplete="off"
+                    aria-controls="communication-client-suggestions"></label>
+                <div id="communication-client-suggestions" data-suggestions hidden></div>
+                <button type="button" data-clear-client hidden>Clear selected client</button>
+            </div>
         </div>
         <button data-refresh type="button">Refresh reminders</button>
         <p role="status" data-status></p>
@@ -32,6 +37,10 @@ export function initializeCommunications() {
     const history = get('history');
     const days = () => Number(get('days').value);
     let reminders = [];
+    let selectedClient = null;
+    let showAllClients = false;
+    let matchingClients = [];
+    const initialClientLimit = 5;
     let request = 0;
 
     const requestApi = async (method, data) => {
@@ -40,6 +49,25 @@ export function initializeCommunications() {
         return result;
     };
 
+    function showClientSuggestions() {
+        const container = get('suggestions');
+        if (selectedClient !== null) {
+            container.hidden = true;
+            return;
+        }
+        const search = get('search').value.trim().toLowerCase();
+        const clients = new Map();
+        for (const row of reminders) clients.set(row.clientId, row.clientName);
+        matchingClients = [...clients].filter(([, name]) => name.toLowerCase().includes(search))
+            .sort((first, second) => first[1].localeCompare(second[1]));
+        const visible = showAllClients ? matchingClients : matchingClients.slice(0, initialClientLimit);
+        container.hidden = !visible.length;
+        container.innerHTML = visible.length ? `<ul aria-label="Matching clients">
+            ${visible.map(([, name], index) => `<li><button type="button" data-client-choice="${index}">${e(name)}</button></li>`).join('')}
+            </ul>${!showAllClients && matchingClients.length > initialClientLimit
+                ? '<button type="button" data-more-clients>Show more clients</button>' : ''}` : '';
+    }
+
     function renderQueue() {
         const search = get('search').value.trim().toLowerCase();
         const type = get('type').value;
@@ -47,7 +75,8 @@ export function initializeCommunications() {
         queue.innerHTML = reminders.map((row, index) => ({ row, index })).filter(({ row }) =>
             (!type || row.type === type) &&
             (!filter || Boolean(row.sentAt) === (filter === 'sent')) &&
-            (row.clientName + ' ' + row.label).toLowerCase().includes(search)
+            (selectedClient !== null ? row.clientId === selectedClient :
+                (row.clientName + ' ' + row.label).toLowerCase().includes(search))
         ).map(({ row, index }) => `
             <article class="bb20-item">
                 <strong>${e(row.clientName)} · ${e(row.label)}</strong>
@@ -59,6 +88,7 @@ export function initializeCommunications() {
     async function load(message = '') {
         const id = ++request;
         reminders = [];
+        get('suggestions').hidden = true;
         queue.replaceChildren();
         history.replaceChildren();
         compose.replaceChildren();
@@ -67,6 +97,7 @@ export function initializeCommunications() {
             const response = await requestApi('getCommunications', { days: days() });
             if (id !== request || !root.isConnected) return;
             reminders = response.reminders;
+            if (document.activeElement === get('search')) showClientSuggestions();
             renderQueue();
             history.innerHTML = response.history.map(entry => `
                 <details class="bb20-item">
@@ -133,6 +164,50 @@ export function initializeCommunications() {
     };
     get('days').onchange = () => load();
     get('refresh').onclick = () => load();
-    get('filter').onchange = get('type').onchange = get('search').oninput = renderQueue;
+    const searchInput = get('search');
+    const suggestions = get('suggestions');
+    const searchRegion = get('client-search');
+    const clearClient = get('clear-client');
+    searchInput.onfocus = showClientSuggestions;
+    searchInput.oninput = () => {
+        selectedClient = null;
+        showAllClients = false;
+        clearClient.hidden = true;
+        showClientSuggestions();
+        renderQueue();
+    };
+    clearClient.onclick = () => {
+        searchInput.value = '';
+        searchInput.oninput();
+        searchInput.focus();
+    };
+    suggestions.onclick = event => {
+        const choice = event.target.closest('[data-client-choice]');
+        if (choice) {
+            const [id, name] = matchingClients[Number(choice.dataset.clientChoice)];
+            selectedClient = id;
+            searchInput.value = name;
+            clearClient.hidden = false;
+            searchInput.focus();
+            suggestions.hidden = true;
+            renderQueue();
+        }
+        if (event.target.closest('[data-more-clients]')) {
+            showAllClients = true;
+            showClientSuggestions();
+            suggestions.querySelector('[data-client-choice="' + initialClientLimit + '"]').focus();
+        }
+    };
+    searchRegion.onfocusout = event => {
+        if (!searchRegion.contains(event.relatedTarget)) suggestions.hidden = true;
+    };
+    searchRegion.onkeydown = event => {
+        if (event.key === 'Escape' && !suggestions.hidden) {
+            event.preventDefault();
+            searchInput.focus();
+            suggestions.hidden = true;
+        }
+    };
+    get('filter').onchange = get('type').onchange = renderQueue;
     load();
 }
