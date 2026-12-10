@@ -6,7 +6,7 @@ import { servicesPage, initializeServices, openClientServices } from "./pages/se
 import { invoicesPage, initializeInvoiceLedger } from "./pages/invoices.js";
 import { marketingPage } from "./pages/marketing.js";
 import { reportsPage, initializeBusinessReports } from "./pages/reports.js";
-import { settingsPage } from "./pages/settings.js";
+import { settingsPage, initializeSettings } from "./pages/settings.js";
 import { getClientProfilePage } from "./pages/client-profile.js";
 import { getClientPersonalInformationPage } from "./pages/client-personal-information.js";
 import { getClientProgramsPage } from "./pages/client-programs.js";
@@ -26,7 +26,7 @@ const pageMeta = {
     communications: ["Communications", "Prepare appointment and invoice reminders and review contact history."],
     marketing: ["Marketing", "Track campaigns, physician outreach, leads, and results."],
     reports: ["Reports", "Review invoicing, payments, and attendance."],
-    settings: ["Settings", "Manage business details, branding, invoice settings, and preferences."]
+    settings: ["Settings", "View your data profile and manage backups and recovery."]
 };
 
 const pages = {
@@ -58,6 +58,7 @@ function loadPage(pageName) {
     if (activeSidebarButton) {
         activeSidebarButton.classList.add("active");
     }
+    if (pageName === "settings") initializeSettings();
     if (pageName === "dashboard") initializeBusinessDashboard(() => loadPage("reports"));
     if (pageName === "reports") initializeBusinessReports();
     if (pageName === "communications") initializeCommunications();

@@ -4,6 +4,12 @@ const {
 } = require("electron");
 
 contextBridge.exposeInMainWorld("busyBodyz", {
+    getBackupSettings: () => ipcRenderer.invoke('bb28-settings'),
+    setBackupFrequency: frequency => ipcRenderer.invoke('bb28-backup-frequency', frequency),
+    createProfileBackup: () => ipcRenderer.invoke('bb28-backup-now'),
+    chooseBackupFolder: () => ipcRenderer.invoke('bb28-choose-backup-folder'),
+    openBackupFolder: () => ipcRenderer.invoke('bb28-open-backup-folder'),
+    queueProfileRestore: () => ipcRenderer.invoke('bb28-restore-backup'),
     getCommunications: filters => ipcRenderer.invoke('bb27-communications', filters),
     logReminder: data => ipcRenderer.invoke('bb27-log-reminder', data),
     copyReminder: data => ipcRenderer.invoke('bb27-copy-reminder', data),
