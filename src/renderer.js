@@ -1,3 +1,4 @@
+import { communicationsPage, initializeCommunications } from './pages/communications.js';
 import { calendarPage, initializeCalendar } from "./pages/calendar.js";
 import { dashboardPage, initializeBusinessDashboard } from "./pages/dashboard.js";
 import { clientsPage } from "./pages/clients.js";
@@ -22,6 +23,7 @@ const pageMeta = {
     clients: ["Clients", "Manage client profiles, notes, goals, assessments, and progress."],
     services: ["Services", "Manage services, pricing, packages, and categories."],
     invoices: ["Invoices", "Create invoices, track payments, and monitor outstanding balances."],
+    communications: ["Communications", "Prepare appointment and invoice reminders and review contact history."],
     marketing: ["Marketing", "Track campaigns, physician outreach, leads, and results."],
     reports: ["Reports", "Review invoicing, payments, and attendance."],
     settings: ["Settings", "Manage business details, branding, invoice settings, and preferences."]
@@ -33,6 +35,7 @@ const pages = {
     clients: clientsPage,
     services: servicesPage,
     invoices: invoicesPage,
+    communications: communicationsPage,
     marketing: marketingPage,
     reports: reportsPage,
     settings: settingsPage
@@ -57,6 +60,7 @@ function loadPage(pageName) {
     }
     if (pageName === "dashboard") initializeBusinessDashboard(() => loadPage("reports"));
     if (pageName === "reports") initializeBusinessReports();
+    if (pageName === "communications") initializeCommunications();
     if (pageName === "calendar") initializeCalendar();
     if (pageName === "services") initializeServices();
     if (pageName === "invoices") {

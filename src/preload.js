@@ -4,6 +4,9 @@ const {
 } = require("electron");
 
 contextBridge.exposeInMainWorld("busyBodyz", {
+    getCommunications: filters => ipcRenderer.invoke('bb27-communications', filters),
+    logReminder: data => ipcRenderer.invoke('bb27-log-reminder', data),
+    copyReminder: data => ipcRenderer.invoke('bb27-copy-reminder', data),
     getBusinessReport: filters => ipcRenderer.invoke('bb26-business-report', filters),
     exportBusinessReport: filters => ipcRenderer.invoke('bb26-export-business-report', filters),
     linkPackagePayment: data => ipcRenderer.invoke('bb25-link-package-payment', data),
