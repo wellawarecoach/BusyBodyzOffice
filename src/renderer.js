@@ -201,6 +201,9 @@ async function initializeClientsPage() {
 
     clientForm.addEventListener("submit", async (event) => {
         event.preventDefault();
+        const saveButton = clientForm.querySelector('[type="submit"]');
+        if (saveButton.disabled) return;
+        saveButton.disabled = true;
 
         const firstName = document
             .getElementById("client-first-name")
@@ -239,17 +242,20 @@ async function initializeClientsPage() {
                 return;
             }
 
-            const client = result.client;
-
-            renderClientCard(client);
+            if (!clientList.isConnected) return;
+            const clientCard = renderClientCard(result.client);
+            clientList.appendChild(clientCard);
 
             clientEmptyState.hidden = true;
             clientList.hidden = false;
 
             clientForm.reset();
             clientFormPanel.hidden = true;
+            clientCard.querySelector(".client-view-button").focus();
         } catch (error) {
             console.error("Unable to save client:", error);
+        } finally {
+            saveButton.disabled = false;
         }
     });
 }
