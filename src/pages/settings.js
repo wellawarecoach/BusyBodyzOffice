@@ -41,9 +41,10 @@ export function initializeSettings() {
             ${state.backupError ? `<p role="alert">Automatic backup failed. ${e(state.backupError)}</p>` : ''}
             <h3>Recovery</h3>
             <p>Backups include app records and settings. Save copies of exported PDFs and other external files separately.</p>
-            ${state.recoveryResult ? `<p>Recovery complete. Pre-restore copy saved to ${e(state.recoveryResult.before)}.</p>` : ''}
-            ${state.restoreQueued ? '<p><strong>Restore queued.</strong> Close and reopen BusyBodyzOffice to apply it to this profile.</p>' :
-                '<button type="button" data-action="restore">Restore from backup</button>'}`;
+            ${state.recoveryResult ? `<p>${state.recoveryResult.wasTestReset ? 'Test reset complete.' : 'Recovery complete.'} Previous records saved to ${e(state.recoveryResult.before)}.</p>` : ''}
+            ${state.restoreQueued ? '<p><strong>Recovery change queued.</strong> Close and reopen BusyBodyzOffice to apply it to this profile.</p>' :
+                '<button type="button" data-action="restore">Restore from backup</button>'}
+            ${state.isTest && !state.restoreQueued ? '<button type="button" data-action="reset">Reset test records</button>' : ''}`;
     }
 
     async function run(method, value, success) {
@@ -66,7 +67,8 @@ export function initializeSettings() {
         folder: ['chooseBackupFolder', 'Backup folder updated.'],
         open: ['openBackupFolder', ''],
         backup: ['createProfileBackup', 'Backup saved.'],
-        restore: ['queueProfileRestore', 'Restore queued for the next launch.']
+        restore: ['queueProfileRestore', 'Restore queued for the next launch.'],
+        reset: ['queueTestProfileReset', 'Test reset queued for the next launch.']
     };
     panel.onclick = event => {
         const target = event.target.closest('[data-action]');

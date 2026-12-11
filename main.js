@@ -9,13 +9,11 @@ const {
 const path = require("path");
 const fs = require("fs");
 const finance = require("./financial");
+const { separateTestProfile } = require("./profile-path");
 
 // Optional isolated profile for manual validation and copied test records.
 if (process.env.BUSYBODYZ_TEST_PROFILE) {
-    const profile = process.env.BUSYBODYZ_TEST_PROFILE;
-    if (!path.isAbsolute(profile) || path.resolve(profile) === path.resolve(app.getPath('userData'))) {
-        throw Error('Choose a separate absolute path for the BusyBodyz test profile.');
-    }
+    const profile = separateTestProfile(process.env.BUSYBODYZ_TEST_PROFILE, app.getPath('userData'));
     fs.mkdirSync(profile, { recursive: true });
     app.setPath('userData', profile);
 }
@@ -3237,7 +3235,7 @@ function profileDirectory() {
 
 function startWithRecovery() {
     try {
-        recoveryResult = backups.applyPendingRestore(profileDirectory());
+        recoveryResult = backups.applyPendingRestore(profileDirectory(), { isTest: Boolean(process.env.BUSYBODYZ_TEST_PROFILE) });
     } catch (error) {
         dialog.showErrorBox('BusyBodyzOffice recovery paused',
             error.message + '\nThe app will retry the queued restore at the next launch. Profile: ' + profileDirectory());
@@ -3334,3 +3332,19 @@ backupDialog('bb28-restore-backup', async () => {
 });
 
 ipcMain.handle('bb29-profile-mode', () => process.env.BUSYBODYZ_TEST_PROFILE ? 'Test' : 'Live');
+
+
+backupDialog('bb30-reset-test-profile', async () => {
+    if (!process.env.BUSYBODYZ_TEST_PROFILE) throw Error('Reset is available only in a test profile.');
+    const profile = profileDirectory();
+    if (backups.pendingRestore(profile)) throw Error('A restore or reset is already queued for the next launch.');
+    const confirmation = await dialog.showMessageBox({
+        type: 'warning', buttons: ['Cancel', 'Queue test reset'], defaultId: 0, cancelId: 0,
+        title: 'Reset BusyBodyzOffice test records',
+        message: 'Clear the records in this test profile at the next launch?',
+        detail: 'Test profile: ' + profile + '\n\nThe app will save a pre-reset backup before clearing the test records.'
+    });
+    if (confirmation.response !== 1) return { canceled: true };
+    backups.queueTestReset(profile);
+    return backupStatus();
+});
