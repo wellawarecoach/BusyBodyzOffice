@@ -92,3 +92,41 @@ test('a copied profile never inherits the live backup location or schedule', t =
     assert.equal(backup.autoBackupDue('Weekly', '2026-12-10T09:00:00.000Z', Date.parse('2026-12-11T09:00Z')), false);
     assert.equal(backup.autoBackupDue('Off', null), false);
 });
+
+test('test reset cannot apply to live or other test profiles and keeps recovery records', t => {
+    const { live, testProfile } = profiles(t);
+    write(live, 'busybodyz-clients.json', [{ id: 'live' }]);
+    write(testProfile, 'busybodyz-clients.json', [{ id: 'test' }]);
+    write(testProfile, 'busybodyz-communications.json', [{ key: 'sent' }]);
+    backup.backupPreferences(testProfile, { frequency: 'Daily' });
+    backup.queueTestReset(testProfile);
+    assert.throws(() => backup.applyPendingRestore(testProfile), /different test profile/);
+    assert.equal(load(testProfile, 'busybodyz-clients.json')[0].id, 'test');
+    const journal = 'busybodyz-restore-pending.json';
+    fs.copyFileSync(path.join(testProfile, journal), path.join(live, journal));
+    assert.throws(() => backup.applyPendingRestore(live, { isTest: true }), /different test profile/);
+    assert.equal(load(live, 'busybodyz-clients.json')[0].id, 'live');
+    const result = backup.applyPendingRestore(testProfile, { isTest: true });
+    assert.equal(result.wasTestReset, true);
+    assert.equal(fs.existsSync(path.join(testProfile, 'busybodyz-clients.json')), false);
+    assert.equal(backup.backupPreferences(testProfile).frequency, 'Daily');
+    const snapshot = backup.readBackup(result.before);
+    assert.equal(JSON.parse(snapshot.contents['busybodyz-communications.json'])[0].key, 'sent');
+    backup.queueRestore(testProfile, snapshot);
+    assert.equal(backup.applyPendingRestore(testProfile, { isTest: true }).wasTestReset, false);
+    assert.equal(load(testProfile, 'busybodyz-clients.json')[0].id, 'test');
+});
+
+test('test profile validation rejects live paths, nested folders, and directory aliases', t => {
+    const { separateTestProfile } = require('../profile-path');
+    const { live, testProfile } = profiles(t);
+    assert.equal(separateTestProfile(testProfile, live), fs.realpathSync.native(testProfile));
+    assert.throws(() => separateTestProfile('relative', live), /absolute path/);
+    assert.throws(() => separateTestProfile(live, live), /separate/);
+    assert.throws(() => separateTestProfile(path.dirname(live), live), /separate/);
+    assert.throws(() => separateTestProfile(path.join(live, 'child'), live), /separate/);
+    const alias = path.join(testProfile, 'live-link');
+    fs.symlinkSync(live, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(() => separateTestProfile(alias, live), /separate/);
+    assert.throws(() => separateTestProfile(path.join(alias, 'new-child'), live), /separate/);
+});

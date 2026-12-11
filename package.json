@@ -4,7 +4,9 @@
   "description": "BusyBodyzOffice Desktop Application",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "start:live": "node launch-profile.js live",
+    "start:test": "node launch-profile.js test"
   },
   "keywords": [],
   "author": "",

@@ -39,6 +39,10 @@ function readProfileFile(file) {
 
 function capture(profile) {
     const contents = Object.fromEntries(files.map(name => [name, readProfileFile(path.join(profile, name))]));
+    return createSnapshot(contents);
+}
+
+function createSnapshot(contents) {
     return { format, version: 1, createdAt: new Date().toISOString(), contents, checksum: hash(contents) };
 }
 
@@ -86,10 +90,19 @@ function queueRestore(profile, snapshot) {
     atomicWrite(journalPath(profile), JSON.stringify({ id: randomUUID(), snapshot }));
 }
 
-function applyPendingRestore(profile) {
+function queueTestReset(profile) {
+    if (pendingRestore(profile)) throw Error('A restore or reset is already queued for the next launch.');
+    const snapshot = createSnapshot(Object.fromEntries(files.map(name => [name, null])));
+    atomicWrite(journalPath(profile), JSON.stringify({ id: randomUUID(), snapshot, testResetProfile: profile }));
+}
+
+function applyPendingRestore(profile, { isTest = false } = {}) {
     const pending = pendingRestore(profile);
     if (!pending) return null;
-    const { id, snapshot } = pending;
+    const { id, snapshot, testResetProfile } = pending;
+    if (testResetProfile !== undefined && (!isTest || testResetProfile !== profile)) {
+        throw Error('The queued reset belongs to a different test profile.');
+    }
     if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid restore journal.');
     validateBackup(snapshot);
     const directory = defaultBackupFolder(profile);
@@ -104,7 +117,7 @@ function applyPendingRestore(profile) {
         else atomicWrite(target, snapshot.contents[name]);
     }
     fs.unlinkSync(journalPath(profile));
-    return { before };
+    return { before, wasTestReset: testResetProfile !== undefined };
 }
 
 function readBackup(file) {
@@ -136,5 +149,5 @@ function backupPreferences(profile, changes) {
     return next;
 }
 
-module.exports = { createBackup, defaultBackupFolder, pendingRestore, queueRestore, applyPendingRestore, readBackup,
+module.exports = { createBackup, defaultBackupFolder, pendingRestore, queueRestore, queueTestReset, applyPendingRestore, readBackup,
     autoBackupDue, backupPreferences };
