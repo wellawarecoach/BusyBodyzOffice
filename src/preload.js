@@ -4,6 +4,7 @@ const {
 } = require("electron");
 
 contextBridge.exposeInMainWorld("busyBodyz", {
+    getProfileMode: () => ipcRenderer.invoke('bb29-profile-mode'),
     getBackupSettings: () => ipcRenderer.invoke('bb28-settings'),
     setBackupFrequency: frequency => ipcRenderer.invoke('bb28-backup-frequency', frequency),
     createProfileBackup: () => ipcRenderer.invoke('bb28-backup-now'),
