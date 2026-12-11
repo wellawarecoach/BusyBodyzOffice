@@ -1,3 +1,4 @@
+import { initializePageSearch } from './pages/navigation.js';
 import { communicationsPage, initializeCommunications } from './pages/communications.js';
 import { calendarPage, initializeCalendar } from "./pages/calendar.js";
 import { dashboardPage, initializeBusinessDashboard } from "./pages/dashboard.js";
@@ -41,14 +42,16 @@ const pages = {
     settings: settingsPage
 };
 
-function loadPage(pageName) {
+function loadPage(pageName, focusHeading = true) {
     document.getElementById("workspace").innerHTML = pages[pageName]();
 
-    document.getElementById("page-title").textContent = pageMeta[pageName][0];
+    const heading = document.getElementById("page-title");
+    heading.textContent = pageMeta[pageName][0];
     document.getElementById("page-subtitle").textContent = pageMeta[pageName][1];
 
     document.querySelectorAll(".sidebar button").forEach((button) => {
         button.classList.remove("active");
+        button.removeAttribute("aria-current");
     });
 
     const activeSidebarButton = document.querySelector(
@@ -57,6 +60,11 @@ function loadPage(pageName) {
 
     if (activeSidebarButton) {
         activeSidebarButton.classList.add("active");
+        activeSidebarButton.setAttribute("aria-current", "page");
+    }
+    if (focusHeading) {
+        window.scrollTo(0, 0);
+        heading.focus({ preventScroll: true });
     }
     if (pageName === "settings") initializeSettings();
     if (pageName === "dashboard") initializeBusinessDashboard(() => loadPage("reports"));
@@ -10973,4 +10981,11 @@ document.querySelectorAll(".sidebar button").forEach((button) => {
     });
 });
 
-loadPage("dashboard");
+initializePageSearch(document.querySelector('.page-search'), pageMeta, loadPage);
+window.busyBodyz.getProfileMode().then(mode => {
+    document.getElementById('profile-indicator').textContent = mode + ' profile';
+    document.title = 'BusyBodyzOffice — ' + mode + ' profile';
+}).catch(() => {
+    document.getElementById('profile-indicator').textContent = 'Profile unavailable';
+});
+loadPage("dashboard", false);

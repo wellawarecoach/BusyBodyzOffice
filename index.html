@@ -9,6 +9,7 @@
 </head>
 
 <body>
+    <a class="skip-link" href="#page-title">Skip to main content</a>
     <div class="app">
 
         <aside class="sidebar">
@@ -20,7 +21,7 @@
                 </div>
             </div>
 
-            <nav>
+            <nav aria-label="Main navigation">
                 <button data-page="dashboard">Dashboard</button>
                 <button data-page="clients">Clients</button>
                 <button data-page="services">Services</button>
@@ -36,11 +37,16 @@
         <div class="content">
             <header class="topbar">
                 <div>
-                    <h2 id="page-title">Dashboard</h2>
+                    <h2 id="page-title" tabindex="-1">Dashboard</h2>
                     <p id="page-subtitle">Your BusyBodyz command centre.</p>
                 </div>
 
-                <input class="search" placeholder="Search BusyBodyzOffice..." />
+                <form class="page-search" role="search" aria-label="Find an app page">
+                    <label for="page-search">Go to page</label>
+                    <input class="search" id="page-search" type="search" autocomplete="off"
+                        aria-controls="page-search-results" aria-keyshortcuts="Control+K Meta+K" />
+                    <div id="page-search-results" data-page-results hidden></div>
+                </form>
             </header>
 
             <main class="main">
@@ -50,7 +56,7 @@
             <footer class="statusbar">
                 <span>BusyBodyzOffice v0.3</span>
                 <span>Offline Mode</span>
-                <span>Ready</span>
+                <span id="profile-indicator"></span>
             </footer>
         </div>
 

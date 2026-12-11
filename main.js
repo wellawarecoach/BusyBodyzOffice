@@ -3332,3 +3332,5 @@ backupDialog('bb28-restore-backup', async () => {
     backups.queueRestore(profile, snapshot);
     return backupStatus();
 });
+
+ipcMain.handle('bb29-profile-mode', () => process.env.BUSYBODYZ_TEST_PROFILE ? 'Test' : 'Live');
